@@ -43,6 +43,12 @@ flowchart LR
 
 ## Quick start
 
+### Windows launcher
+
+Double-click `Karaoke Studio.exe` at the repository root. The launcher starts the local server, opens the browser automatically, and remains available in the Windows notification area so the server can be stopped cleanly.
+
+On a new computer, the first launch creates a private Python 3.11 environment under `%LOCALAPPDATA%\KaraokeStudio` and installs the AI dependencies. This first setup requires an internet connection, several gigabytes of disk space, and can take several minutes. Models are still downloaded on first use.
+
 ### Requirements
 
 - Python 3.11
