@@ -12,6 +12,7 @@ The project was designed as a practical experiment around music source separatio
 ## Highlights
 
 - Import MP3, WAV, M4A, AAC, FLAC, OGG, or Opus files.
+- Import one authorized YouTube video directly with yt-dlp, without handling an MP3 manually.
 - Separate vocals and accompaniment with Demucs.
 - Compare two accompaniment strategies:
   - **Maximum removal** for quieter residual vocals.
@@ -26,7 +27,9 @@ The project was designed as a practical experiment around music source separatio
 
 ```mermaid
 flowchart LR
-    A[Song] --> B[Demucs separation]
+    U[Authorized YouTube URL] --> Y[yt-dlp audio import]
+    Y --> B[Demucs separation]
+    A[Audio file] --> B
     B --> C[Accompaniment]
     B --> D[Isolated vocals]
     D --> E[WhisperX transcription]
@@ -78,6 +81,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+The URL importer accepts a single HTTPS YouTube video and disables playlist downloads. Only use it for content you own or are authorized to download and transform.
 
 For interface development without the AI packages, install only `requirements.txt`. The app will use a lightweight FFmpeg preview mode.
 
@@ -152,7 +157,7 @@ You are responsible for having the rights required to process, publish, or distr
 
 ## Built with
 
-[Demucs](https://github.com/facebookresearch/demucs), [WhisperX](https://github.com/m-bain/whisperX), [FFmpeg](https://ffmpeg.org/), [FastAPI](https://fastapi.tiangolo.com/), and a vanilla HTML/CSS/JavaScript interface.
+[Demucs](https://github.com/facebookresearch/demucs), [WhisperX](https://github.com/m-bain/whisperX), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [FastAPI](https://fastapi.tiangolo.com/), and a vanilla HTML/CSS/JavaScript interface.
 
 ## License
 

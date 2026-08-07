@@ -1,5 +1,5 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { project: null, polling: null, selectedVariant: 'clean' };
+const state = { project: null, polling: null, selectedVariant: 'clean', sourceMode: 'file' };
 
 const welcomeView = $('#welcomeView');
 const projectView = $('#projectView');
@@ -8,6 +8,15 @@ const audioInput = $('#audioInput');
 const dropZone = $('#dropZone');
 const fileChoice = $('#fileChoice');
 const audio = $('#karaokeAudio');
+
+document.querySelectorAll('.source-tab').forEach(button => button.addEventListener('click', () => {
+  state.sourceMode = button.dataset.sourceMode;
+  document.querySelectorAll('.source-tab').forEach(item => item.classList.toggle('active', item === button));
+  $('#fileImportPanel').classList.toggle('hidden', state.sourceMode !== 'file');
+  $('#urlImportPanel').classList.toggle('hidden', state.sourceMode !== 'url');
+  audioInput.required = state.sourceMode === 'file';
+  $('#urlInput').required = state.sourceMode === 'url';
+}));
 
 function toast(message) {
   const element = $('#toast');
@@ -68,13 +77,28 @@ dropZone.addEventListener('drop', event => {
 
 uploadForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (!audioInput.files.length) return;
+  if (state.sourceMode === 'file' && !audioInput.files.length) return;
+  if (state.sourceMode === 'url' && !$('#rightsInput').checked) {
+    return toast('Confirmez que vous êtes autorisé à traiter ce contenu.');
+  }
   const button = uploadForm.querySelector('button[type=submit]');
   button.disabled = true;
   button.querySelector('span').textContent = 'Import en cours…';
-  const form = new FormData(uploadForm);
   try {
-    state.project = await api('/api/projects', { method: 'POST', body: form });
+    if (state.sourceMode === 'url') {
+      state.project = await api('/api/projects/from-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: $('#urlInput').value,
+          title: $('#titleInput').value,
+          language: $('#languageInput').value,
+          rights_confirmed: $('#rightsInput').checked,
+        }),
+      });
+    } else {
+      state.project = await api('/api/projects', { method: 'POST', body: new FormData(uploadForm) });
+    }
     history.replaceState({}, '', `/?project=${state.project.id}`);
     welcomeView.classList.add('hidden');
     projectView.classList.remove('hidden');
@@ -103,7 +127,7 @@ async function loadProject() {
   } catch (error) { toast(error.message); }
 }
 
-const stageOrder = ['analyse', 'separation', 'transcription', 'subtitles', 'ready'];
+const stageOrder = ['import', 'analyse', 'separation', 'transcription', 'subtitles', 'ready'];
 function renderProject() {
   const project = state.project;
   $('#projectTitle').textContent = project.title;

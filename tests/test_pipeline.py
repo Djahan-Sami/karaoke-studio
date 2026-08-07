@@ -3,6 +3,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.url_import import validate_youtube_url
 
 
 def test_health() -> None:
@@ -24,3 +25,25 @@ def test_homepage_is_available() -> None:
     response = TestClient(app).get("/")
     assert response.status_code == 200
     assert "Karaoké Studio" in response.text
+
+
+def test_url_import_requires_rights_confirmation() -> None:
+    response = TestClient(app).post(
+        "/api/projects/from-url",
+        json={"url": "https://youtu.be/example", "rights_confirmed": False},
+    )
+    assert response.status_code == 400
+
+
+def test_url_import_rejects_non_youtube_hosts() -> None:
+    response = TestClient(app).post(
+        "/api/projects/from-url",
+        json={"url": "https://example.com/song", "rights_confirmed": True},
+    )
+    assert response.status_code == 422
+
+
+def test_youtube_url_validation() -> None:
+    assert validate_youtube_url("https://www.youtube.com/watch?v=example") == (
+        "https://www.youtube.com/watch?v=example"
+    )

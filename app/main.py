@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import OUTPUTS_DIR, PROJECTS_DIR, ROOT, now_iso, project_dir, public_project, read_project, write_project
+from .url_import import import_youtube_source, validate_youtube_url
 
 
 ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
@@ -24,6 +25,13 @@ app.mount("/outputs", StaticFiles(directory=OUTPUTS_DIR), name="outputs")
 
 class LyricsPayload(BaseModel):
     lines: list[dict] = Field(default_factory=list)
+
+
+class UrlImportPayload(BaseModel):
+    url: str
+    title: str = ""
+    language: str = "fr"
+    rights_confirmed: bool = False
 
 
 @app.get("/")
@@ -41,6 +49,7 @@ def health() -> dict:
         "ffmpeg": bool(system.which("ffmpeg")),
         "demucs": bool(importlib.util.find_spec("demucs")),
         "whisperx": bool(importlib.util.find_spec("whisperx")),
+        "yt_dlp": bool(importlib.util.find_spec("yt_dlp")),
     }
 
 
@@ -89,6 +98,43 @@ def create_project(
     }
     write_project(project)
     background_tasks.add_task(process_project, project_id)
+    return public_project(project)
+
+
+@app.post("/api/projects/from-url", status_code=201)
+def create_project_from_url(payload: UrlImportPayload, background_tasks: BackgroundTasks) -> dict:
+    if not payload.rights_confirmed:
+        raise HTTPException(400, "Confirmez que vous êtes autorisé à télécharger et traiter ce contenu.")
+    try:
+        url = validate_youtube_url(payload.url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if payload.language not in {"auto", "fr", "en", "es", "de", "it"}:
+        raise HTTPException(422, "Langue non prise en charge.")
+
+    project_id = uuid.uuid4().hex
+    folder = project_dir(project_id)
+    folder.mkdir(parents=True, exist_ok=False)
+    timestamp = now_iso()
+    custom_title = payload.title.strip()
+    project = {
+        "id": project_id,
+        "title": custom_title or "Import YouTube",
+        "title_is_custom": bool(custom_title),
+        "original_name": "",
+        "language": None if payload.language == "auto" else payload.language,
+        "status": "queued",
+        "stage": "import",
+        "progress": 0,
+        "message": "Import YouTube en attente",
+        "warnings": [],
+        "lyrics": [],
+        "files": {},
+        "created_at": timestamp,
+        "updated_at": timestamp,
+    }
+    write_project(project)
+    background_tasks.add_task(import_youtube_source, project_id, url)
     return public_project(project)
 
 

@@ -21,17 +21,33 @@
     <section id="welcomeView" class="welcome-view">
       <div class="eyebrow">Votre musique, votre scène</div>
       <h1>Transformez une chanson<br><span>en karaoké.</span></h1>
-      <p class="lead">Importez votre morceau. Nous isolons l'instrumental, synchronisons les paroles et préparons une vidéo prête à chanter.</p>
+      <p class="lead">Importez un fichier ou une vidéo autorisée. Nous isolons l'instrumental, synchronisons les paroles et préparons une vidéo prête à chanter.</p>
 
       <form id="uploadForm" class="upload-card">
-        <label id="dropZone" class="drop-zone" for="audioInput">
-          <input id="audioInput" name="audio" type="file" accept="audio/*,.m4a" required>
-          <span class="upload-icon">↑</span>
-          <strong>Déposez votre chanson ici</strong>
-          <span>ou cliquez pour choisir un fichier</span>
-          <small>MP3, WAV, M4A, FLAC • 250 Mo maximum</small>
-        </label>
-        <div id="fileChoice" class="file-choice hidden"></div>
+        <div class="source-tabs" role="tablist" aria-label="Source de la chanson">
+          <button class="source-tab active" type="button" data-source-mode="file">Fichier audio</button>
+          <button class="source-tab" type="button" data-source-mode="url">Lien YouTube</button>
+        </div>
+        <div id="fileImportPanel">
+          <label id="dropZone" class="drop-zone" for="audioInput">
+            <input id="audioInput" name="audio" type="file" accept="audio/*,.m4a" required>
+            <span class="upload-icon">↑</span>
+            <strong>Déposez votre chanson ici</strong>
+            <span>ou cliquez pour choisir un fichier</span>
+            <small>MP3, WAV, M4A, FLAC • 250 Mo maximum</small>
+          </label>
+          <div id="fileChoice" class="file-choice hidden"></div>
+        </div>
+        <div id="urlImportPanel" class="url-import-panel hidden">
+          <label>Lien de la vidéo YouTube
+            <input id="urlInput" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+          </label>
+          <label class="rights-confirmation">
+            <input id="rightsInput" type="checkbox">
+            <span>Je confirme être autorisé à télécharger et traiter ce contenu.</span>
+          </label>
+          <small>Une seule vidéo, sans playlist • import local avec yt-dlp</small>
+        </div>
         <div class="form-row">
           <label>Titre
             <input id="titleInput" name="title" type="text" placeholder="Détecté depuis le fichier">
@@ -70,6 +86,7 @@
           <div class="progress-top"><strong id="progressMessage">Préparation…</strong><span id="progressPercent">0%</span></div>
           <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
           <div class="steps">
+            <span data-stage="import">Import</span>
             <span data-stage="analyse">Analyse</span>
             <span data-stage="separation">Séparation</span>
             <span data-stage="transcription">Paroles</span>
@@ -128,6 +145,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=3" defer></script>
+  <script src="/static/app.js?v=4" defer></script>
 </body>
 </html>
