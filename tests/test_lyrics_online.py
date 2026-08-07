@@ -1,4 +1,12 @@
-from app.lyrics_online import align_plain_lyrics, improve_lyrics, parse_lrc, song_identity, suggested_lyrics_sources
+from app.lyrics_online import (
+    align_plain_lyrics,
+    find_online_lyrics,
+    improve_lyrics,
+    parse_genius_lyrics_html,
+    parse_lrc,
+    song_identity,
+    suggested_lyrics_sources,
+)
 
 
 def test_song_identity_uses_youtube_title_and_uploader() -> None:
@@ -64,3 +72,32 @@ def test_fallback_sources_target_the_song() -> None:
     })
     assert [source["name"] for source in sources] == ["Genius", "Shazam", "Paroles.net"]
     assert all("Lorenzo" in source["url"] for source in sources)
+
+
+def test_parse_genius_lyrics_html_keeps_only_lyrics() -> None:
+    page = """
+    <div data-lyrics-container="true">
+      <div data-exclude-from-selection="true">12 Contributors</div>
+      [Intro]<br/>Bonjour <a href="/annotation"><span>le monde</span></a><br/><br/>Deuxième ligne
+    </div>
+    <div data-lyrics-container="true">[Outro]<br/>Au revoir</div>
+    """
+    assert parse_genius_lyrics_html(page) == "[Intro]\nBonjour le monde\n\nDeuxième ligne\n\n[Outro]\nAu revoir"
+
+
+def test_find_online_lyrics_uses_genius_as_catalog_fallback(monkeypatch) -> None:
+    monkeypatch.setattr("app.lyrics_online._from_musixmatch", lambda *args: None)
+    monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: None)
+    monkeypatch.setattr(
+        "app.lyrics_online._from_genius",
+        lambda track, artist: {"provider": "Genius (expérimental)", "track": track, "artist": artist},
+    )
+    source = find_online_lyrics({
+        "title": "Lorenzo - Freestyle Du Sale",
+        "source_metadata": {"uploader": "Lorenzo"},
+    })
+    assert source == {
+        "provider": "Genius (expérimental)",
+        "track": "Freestyle Du Sale",
+        "artist": "Lorenzo",
+    }

@@ -232,15 +232,24 @@ $('#fidelityButton').addEventListener('click', async () => {
 function escapeHtml(value) {
   const div = document.createElement('div');
   div.textContent = value ?? '';
-  return div.innerHTML;
+  return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
 function renderEditor() {
   const lines = state.project.lyrics || [];
   const match = state.project.lyrics_match || {};
-  $('#lyricsMatchStatus').textContent = match.status === 'matched'
+  const matchStatus = $('#lyricsMatchStatus');
+  matchStatus.textContent = match.status === 'matched'
     ? `${match.message} Confiance ${Math.round((match.confidence || 0) * 100)} %.`
     : (match.message || 'Combinez un texte fiable avec le timing de Whisper.');
+  if (match.source_url) {
+    const sourceLink = document.createElement('a');
+    sourceLink.href = match.source_url;
+    sourceLink.target = '_blank';
+    sourceLink.rel = 'noopener noreferrer';
+    sourceLink.textContent = 'Voir la source ↗';
+    matchStatus.append(' ', sourceLink);
+  }
   const suggestions = match.suggested_sources || [];
   $('#lyricsSourceLinks').classList.toggle('hidden', suggestions.length === 0);
   $('#lyricsSourceLinks').innerHTML = suggestions.length

@@ -4,15 +4,20 @@ import json
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from html.parser import HTMLParser
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from .settings import musixmatch_api_key
 
 
-USER_AGENT = "KaraokeStudio/0.1.0 (local lyrics matching)"
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36 "
+    "KaraokeStudio/0.1"
+)
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{2}(?:\.\d{1,3})?)\]")
 SECTION_LINE = re.compile(r"^\s*\[[^]]+]\s*$")
 TITLE_NOISE = re.compile(
@@ -54,6 +59,82 @@ def _request_json(url: str, parameters: dict[str, Any]) -> Any:
             return json.load(response)
     except (HTTPError, URLError, TimeoutError, json.JSONDecodeError):
         return None
+
+
+def _request_text(url: str) -> str | None:
+    request = Request(
+        url,
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+        },
+    )
+    try:
+        with urlopen(request, timeout=12) as response:
+            charset = response.headers.get_content_charset() or "utf-8"
+            return response.read().decode(charset, errors="replace")
+    except (HTTPError, URLError, TimeoutError, UnicodeError):
+        return None
+
+
+class _GeniusLyricsParser(HTMLParser):
+    """Extract only the visible content of Genius lyric containers."""
+
+    _VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.depth = 0
+        self.container_depth: int | None = None
+        self.excluded_depth: int | None = None
+        self.ignored_depth: int | None = None
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        is_void = tag in self._VOID_TAGS
+        if not is_void:
+            self.depth += 1
+        if self.container_depth is None and attributes.get("data-lyrics-container") == "true":
+            self.container_depth = self.depth
+        if self.container_depth is not None:
+            if self.excluded_depth is None and attributes.get("data-exclude-from-selection") == "true":
+                self.excluded_depth = self.depth
+            if self.ignored_depth is None and tag in {"script", "style", "noscript"}:
+                self.ignored_depth = self.depth
+            if tag == "br" and self.excluded_depth is None and self.ignored_depth is None:
+                self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._VOID_TAGS:
+            return
+        if self.ignored_depth == self.depth:
+            self.ignored_depth = None
+        if self.excluded_depth == self.depth:
+            self.excluded_depth = None
+        if self.container_depth == self.depth:
+            self.container_depth = None
+            self.parts.append("\n")
+        self.depth = max(0, self.depth - 1)
+
+    def handle_data(self, data: str) -> None:
+        if self.container_depth is not None and self.excluded_depth is None and self.ignored_depth is None:
+            self.parts.append(data)
+
+
+def parse_genius_lyrics_html(page: str) -> str:
+    parser = _GeniusLyricsParser()
+    parser.feed(page)
+    text = "".join(parser.parts).replace("\u200b", "")
+    lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
+    cleaned: list[str] = []
+    for line in lines:
+        if line:
+            cleaned.append(line)
+        elif cleaned and cleaned[-1] != "":
+            cleaned.append("")
+    return "\n".join(cleaned).strip()
 
 
 def _candidate_score(candidate: dict[str, Any], track: str, artist: str, duration: float) -> float:
@@ -150,12 +231,60 @@ def _from_musixmatch(track: str, artist: str, duration: float) -> dict[str, Any]
     }
 
 
+def _genius_candidate_score(candidate: dict[str, Any], track: str, artist: str) -> float:
+    title_score = SequenceMatcher(None, _normalize(track), _normalize(str(candidate.get("title") or ""))).ratio()
+    primary_artist = candidate.get("primary_artist") or {}
+    artist_score = SequenceMatcher(None, _normalize(artist), _normalize(str(primary_artist.get("name") or ""))).ratio()
+    return title_score * 0.68 + artist_score * 0.32
+
+
+def _from_genius(track: str, artist: str) -> dict[str, Any] | None:
+    data = _request_json("https://genius.com/api/search/song", {"q": f"{artist} {track}"})
+    sections = ((data or {}).get("response") or {}).get("sections") if isinstance(data, dict) else None
+    if not isinstance(sections, list):
+        return None
+
+    candidates: list[dict[str, Any]] = []
+    for section in sections:
+        for hit in section.get("hits") or []:
+            candidate = hit.get("result") or {}
+            if isinstance(candidate, dict):
+                candidates.append(candidate)
+    if not candidates:
+        return None
+
+    candidate = max(candidates, key=lambda item: _genius_candidate_score(item, track, artist))
+    score = _genius_candidate_score(candidate, track, artist)
+    page_url = str(candidate.get("url") or "")
+    parsed_url = urlparse(page_url)
+    if score < 0.72 or parsed_url.scheme != "https" or not (
+        parsed_url.hostname == "genius.com" or str(parsed_url.hostname).endswith(".genius.com")
+    ):
+        return None
+
+    page = _request_text(page_url)
+    text = parse_genius_lyrics_html(page or "")
+    if len(_tokens(text)) < 8:
+        return None
+    primary_artist = candidate.get("primary_artist") or {}
+    return {
+        "provider": "Genius (expérimental)",
+        "track": candidate.get("title") or track,
+        "artist": primary_artist.get("name") or artist,
+        "kind": "plain",
+        "text": text,
+        "catalog_score": round(score, 3),
+        "attribution": "Paroles récupérées depuis Genius",
+        "source_url": page_url,
+    }
+
+
 def find_online_lyrics(project: dict[str, Any]) -> dict[str, Any] | None:
     track, artist = song_identity(project)
     if not track or not artist:
         return None
     duration = float((project.get("audio") or {}).get("duration") or (project.get("source_metadata") or {}).get("duration") or 0)
-    return _from_musixmatch(track, artist, duration) or _from_lrclib(track, artist, duration)
+    return _from_musixmatch(track, artist, duration) or _from_lrclib(track, artist, duration) or _from_genius(track, artist)
 
 
 def suggested_lyrics_sources(project: dict[str, Any]) -> list[dict[str, str]]:
@@ -322,6 +451,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         "track": source.get("track"),
         "artist": source.get("artist"),
         "attribution": source.get("attribution"),
+        "source_url": source.get("source_url"),
         "message": f"Paroles rapprochées avec {source['provider']}.",
     }
     return project

@@ -19,6 +19,7 @@ The project was designed as a practical experiment around music source separatio
   - **Musical fidelity** for better preservation of ambiguous instruments.
 - Transcribe and align lyrics word by word with WhisperX.
 - Correct Whisper text with synchronized lyrics from LRCLIB or an optional Musixmatch account.
+- Use Genius as an experimental fallback, then align its plain lyrics with Whisper timings.
 - Realign pasted trusted lyrics against Whisper timings when no catalog match exists.
 - Correct text and timings in a browser-based editor.
 - Preview karaoke highlighting in real time.
@@ -109,6 +110,7 @@ The fine-tuned mode is considerably slower on CPU. Results depend on the product
 
 ```text
 app/
+  lyrics_online.py Online lyric lookup, extraction, and timing alignment
   main.py          HTTP API and local web server
   pipeline.py      separation, transcription, and video rendering
   store.py         local project persistence
@@ -152,10 +154,13 @@ Karaoke Studio processes files locally. The repository ignores imported songs, s
 
 You are responsible for having the rights required to process, publish, or distribute any music and lyrics used with the application. No copyrighted song is included in this repository.
 
+The optional Genius fallback reads the public page selected from Genius search. It is experimental, may stop working when the website changes, and remains subject to the provider's terms. Retrieved lyrics stay in the user's local project data and are never committed to Git.
+
 ## Current limitations
 
 - Source separation is probabilistic and cannot preserve every instrument perfectly.
 - Sung-word recognition is less reliable than ordinary speech recognition.
+- The experimental Genius page extractor depends on third-party HTML and is not a licensed lyrics API.
 - CPU processing can take several minutes per song.
 - The local job runner is intended for one user and is not yet a production queue.
 
