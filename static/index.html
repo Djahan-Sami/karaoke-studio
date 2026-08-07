@@ -134,6 +134,18 @@
             </div>
             <button id="onlineLyricsButton" class="mini-button">Chercher en ligne</button>
             <button id="pasteMatchButton" class="mini-button">Matcher un texte</button>
+            <button id="lyricsSettingsButton" class="mini-button">Musixmatch</button>
+          </div>
+          <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
+          <div id="lyricsSettingsBox" class="lyrics-settings-box hidden">
+            <label>Clé API Musixmatch
+              <input id="musixmatchKeyInput" type="password" autocomplete="off" placeholder="Collez votre clé API">
+            </label>
+            <small id="musixmatchSettingsStatus">La clé est conservée uniquement dans votre profil Windows local.</small>
+            <div>
+              <button id="cancelLyricsSettingsButton" class="ghost-button">Annuler</button>
+              <button id="saveLyricsSettingsButton" class="secondary-button">Enregistrer</button>
+            </div>
           </div>
           <div id="pasteMatchBox" class="paste-match-box hidden">
             <textarea id="trustedLyricsInput" placeholder="Collez ici les paroles fiables trouvées en ligne…"></textarea>
@@ -160,6 +172,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=5" defer></script>
+  <script src="/static/app.js?v=6" defer></script>
 </body>
 </html>

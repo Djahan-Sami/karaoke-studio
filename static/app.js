@@ -241,6 +241,11 @@ function renderEditor() {
   $('#lyricsMatchStatus').textContent = match.status === 'matched'
     ? `${match.message} Confiance ${Math.round((match.confidence || 0) * 100)} %.`
     : (match.message || 'Combinez un texte fiable avec le timing de Whisper.');
+  const suggestions = match.suggested_sources || [];
+  $('#lyricsSourceLinks').classList.toggle('hidden', suggestions.length === 0);
+  $('#lyricsSourceLinks').innerHTML = suggestions.length
+    ? `<span>Ouvrir une source puis coller le texte :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
+    : '';
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
   $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
@@ -306,6 +311,32 @@ $('#onlineLyricsButton').addEventListener('click', async () => {
 $('#pasteMatchButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.remove('hidden');
   $('#trustedLyricsInput').focus();
+});
+$('#lyricsSettingsButton').addEventListener('click', async () => {
+  $('#lyricsSettingsBox').classList.remove('hidden');
+  $('#musixmatchKeyInput').value = '';
+  try {
+    const settings = await api('/api/lyrics/settings');
+    $('#musixmatchSettingsStatus').textContent = settings.musixmatch_configured
+      ? `Musixmatch est configuré (${settings.musixmatch_key_hint}). Collez une nouvelle clé pour la remplacer.`
+      : 'Musixmatch n’est pas encore configuré. La clé restera dans votre profil Windows local.';
+  } catch (error) { toast(error.message); }
+});
+$('#cancelLyricsSettingsButton').addEventListener('click', () => $('#lyricsSettingsBox').classList.add('hidden'));
+$('#saveLyricsSettingsButton').addEventListener('click', async () => {
+  const key = $('#musixmatchKeyInput').value.trim();
+  if (!key) return toast('Collez une clé Musixmatch.');
+  const button = $('#saveLyricsSettingsButton');
+  button.disabled = true;
+  try {
+    const settings = await api('/api/lyrics/settings', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ musixmatch_api_key: key }),
+    });
+    $('#lyricsSettingsBox').classList.add('hidden');
+    toast(`Musixmatch configuré (${settings.musixmatch_key_hint}).`);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
 });
 $('#cancelMatchButton').addEventListener('click', () => $('#pasteMatchBox').classList.add('hidden'));
 $('#applyMatchButton').addEventListener('click', async () => {

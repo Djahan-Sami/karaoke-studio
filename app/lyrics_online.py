@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -9,6 +8,8 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+from .settings import musixmatch_api_key
 
 
 USER_AGENT = "KaraokeStudio/0.1.0 (local lyrics matching)"
@@ -107,7 +108,7 @@ def _musixmatch_body(endpoint: str, parameters: dict[str, Any], api_key: str) ->
 
 
 def _from_musixmatch(track: str, artist: str, duration: float) -> dict[str, Any] | None:
-    api_key = os.getenv("MUSIXMATCH_API_KEY", "").strip()
+    api_key = musixmatch_api_key()
     if not api_key:
         return None
     common = {"q_track": track, "q_artist": artist}
@@ -155,6 +156,17 @@ def find_online_lyrics(project: dict[str, Any]) -> dict[str, Any] | None:
         return None
     duration = float((project.get("audio") or {}).get("duration") or (project.get("source_metadata") or {}).get("duration") or 0)
     return _from_musixmatch(track, artist, duration) or _from_lrclib(track, artist, duration)
+
+
+def suggested_lyrics_sources(project: dict[str, Any]) -> list[dict[str, str]]:
+    track, artist = song_identity(project)
+    query = f"{artist} {track} paroles".strip()
+    encoded = urlencode({"q": query}).removeprefix("q=")
+    return [
+        {"name": "Genius", "url": f"https://genius.com/search?q={encoded}"},
+        {"name": "Shazam", "url": f"https://www.google.com/search?q=site%3Ashazam.com+{encoded}"},
+        {"name": "Paroles.net", "url": f"https://www.google.com/search?q=site%3Aparoles.net+{encoded}"},
+    ]
 
 
 def parse_lrc(text: str, total_duration: float = 0) -> list[dict[str, Any]]:
@@ -278,7 +290,12 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
             "attribution": "Texte fourni par l’utilisateur",
         }
     if not source:
-        project["lyrics_match"] = {"status": "not_found", "message": "Aucune parole fiable trouvée en ligne."}
+        project["lyrics_match"] = {
+            "status": "not_found",
+            "message": "Aucun résultat dans les catalogues configurés.",
+            "suggested_sources": suggested_lyrics_sources(project),
+            "musixmatch_configured": bool(musixmatch_api_key()),
+        }
         return project
 
     duration = float((project.get("audio") or {}).get("duration") or 0)

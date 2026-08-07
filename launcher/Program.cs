@@ -91,6 +91,8 @@ namespace KaraokeStudioLauncher
                 startInfo.UseShellExecute = false;
                 startInfo.CreateNoWindow = true;
                 startInfo.WindowStyle = ProcessWindowStyle.Hidden;
+                startInfo.EnvironmentVariables["KARAOKE_PROJECTS_DIR"] = Path.Combine(localData, "KaraokeStudio", "data", "projects");
+                startInfo.EnvironmentVariables["KARAOKE_OUTPUTS_DIR"] = Path.Combine(localData, "KaraokeStudio", "data", "outputs");
                 serverProcess = Process.Start(startInfo);
                 if (serverProcess == null) throw new InvalidOperationException("Impossible de démarrer le serveur local.");
 

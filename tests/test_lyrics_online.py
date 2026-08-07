@@ -1,4 +1,4 @@
-from app.lyrics_online import align_plain_lyrics, improve_lyrics, parse_lrc, song_identity
+from app.lyrics_online import align_plain_lyrics, improve_lyrics, parse_lrc, song_identity, suggested_lyrics_sources
 
 
 def test_song_identity_uses_youtube_title_and_uploader() -> None:
@@ -55,3 +55,12 @@ def test_supplied_text_is_saved_as_matched_lyrics() -> None:
     assert improved["lyrics_match"]["status"] == "matched"
     assert improved["lyrics_match"]["provider"] == "Texte fourni"
     assert improved["lyrics_transcribed"][0]["text"] == "Bonjour le monde"
+
+
+def test_fallback_sources_target_the_song() -> None:
+    sources = suggested_lyrics_sources({
+        "title": "Lorenzo - Freestyle Du Sale",
+        "source_metadata": {"uploader": "Lorenzo"},
+    })
+    assert [source["name"] for source in sources] == ["Genius", "Shazam", "Paroles.net"]
+    assert all("Lorenzo" in source["url"] for source in sources)

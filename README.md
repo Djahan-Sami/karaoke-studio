@@ -49,6 +49,8 @@ Double-click `Karaoke Studio.exe` at the repository root. The launcher starts th
 
 On a new computer, the first launch creates a private Python 3.11 environment under `%LOCALAPPDATA%\KaraokeStudio` and installs the AI dependencies. This first setup requires an internet connection, several gigabytes of disk space, and can take several minutes. Models are still downloaded on first use.
 
+When the Windows launcher is used, imported songs and generated files are stored under `%LOCALAPPDATA%\KaraokeStudio\data` so media files are not synchronized to OneDrive.
+
 ### Requirements
 
 - Python 3.11
@@ -130,6 +132,8 @@ Environment variables are optional:
 | `MUSIXMATCH_API_KEY` | Optional Musixmatch key for a larger licensed lyrics catalog | unset |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
 | `KARAOKE_OUTPUTS_DIR` | Export directory | `outputs` |
+
+The Musixmatch key can also be entered directly from the lyrics editor. It is stored under `%LOCALAPPDATA%\KaraokeStudio\settings.json`, outside the repository and OneDrive project folder, and is never returned by the API.
 
 ## Tests
 

@@ -131,13 +131,18 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .stem-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px; }
 .stem-links a { color: var(--cyan); text-decoration: none; padding: 8px 10px; border-radius: 8px; background: rgba(88,224,219,.07); font-size: 12px; }
 .empty-lyrics { padding: 22px; color: var(--muted); }
-.lyrics-match-tools { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); background: rgba(130,115,255,.055); }
+.lyrics-match-tools { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); background: rgba(130,115,255,.055); }
 .lyrics-match-tools > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
 .lyrics-match-tools strong { font-size: 12px; }
 .lyrics-match-tools small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .paste-match-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }
 .paste-match-box textarea { min-height: 150px; padding: 12px; resize: vertical; line-height: 1.5; }
 .paste-match-box > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.lyrics-settings-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }
+.lyrics-settings-box > small { display: block; margin: 8px 0; color: var(--muted); }
+.lyrics-settings-box > div { display: flex; justify-content: flex-end; gap: 8px; }
+.lyrics-source-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; }
+.lyrics-source-links a { padding: 6px 9px; color: var(--cyan); border-radius: 7px; background: rgba(88,224,219,.08); text-decoration: none; }
 .empty-lyrics textarea { min-height: 210px; resize: vertical; padding: 13px; line-height: 1.6; }
 .secondary-button { color: #07121d; background: var(--cyan); padding: 11px 16px; }
 .empty-lyrics .secondary-button { width: 100%; margin-top: 10px; }
