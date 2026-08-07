@@ -18,6 +18,8 @@ The project was designed as a practical experiment around music source separatio
   - **Maximum removal** for quieter residual vocals.
   - **Musical fidelity** for better preservation of ambiguous instruments.
 - Transcribe and align lyrics word by word with WhisperX.
+- Correct Whisper text with synchronized lyrics from LRCLIB or an optional Musixmatch account.
+- Realign pasted trusted lyrics against Whisper timings when no catalog match exists.
 - Correct text and timings in a browser-based editor.
 - Preview karaoke highlighting in real time.
 - Export MP4 video plus SRT and ASS subtitles.
@@ -119,6 +121,7 @@ Environment variables are optional:
 | Variable | Purpose | Default |
 |---|---|---|
 | `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
+| `MUSIXMATCH_API_KEY` | Optional Musixmatch key for a larger licensed lyrics catalog | unset |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
 | `KARAOKE_OUTPUTS_DIR` | Export directory | `outputs` |
 

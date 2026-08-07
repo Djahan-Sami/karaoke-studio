@@ -34,6 +34,10 @@ class UrlImportPayload(BaseModel):
     rights_confirmed: bool = False
 
 
+class LyricsMatchPayload(BaseModel):
+    text: str = ""
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")
@@ -155,6 +159,38 @@ def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
     project["lyrics"] = sorted(payload.lines, key=lambda line: float(line.get("start", 0)))
     write_project(project)
     project = refresh_subtitles(project_id)
+    return public_project(project)
+
+
+@app.post("/api/projects/{project_id}/lyrics/online")
+def match_online_lyrics(project_id: str) -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    from .lyrics_online import improve_lyrics
+
+    project = improve_lyrics(project)
+    write_project(project)
+    if project.get("lyrics_match", {}).get("status") == "matched":
+        project = refresh_subtitles(project_id)
+    return public_project(project)
+
+
+@app.post("/api/projects/{project_id}/lyrics/match")
+def match_supplied_lyrics(project_id: str, payload: LyricsMatchPayload) -> dict:
+    if not payload.text.strip():
+        raise HTTPException(422, "Collez les paroles à rapprocher.")
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    from .lyrics_online import improve_lyrics
+
+    project = improve_lyrics(project, payload.text)
+    write_project(project)
+    if project.get("lyrics_match", {}).get("status") == "matched":
+        project = refresh_subtitles(project_id)
     return public_project(project)
 
 

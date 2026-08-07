@@ -237,6 +237,10 @@ function escapeHtml(value) {
 
 function renderEditor() {
   const lines = state.project.lyrics || [];
+  const match = state.project.lyrics_match || {};
+  $('#lyricsMatchStatus').textContent = match.status === 'matched'
+    ? `${match.message} Confiance ${Math.round((match.confidence || 0) * 100)} %.`
+    : (match.message || 'Combinez un texte fiable avec le timing de Whisper.');
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
   $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
@@ -285,6 +289,41 @@ async function saveLyrics(lines = readEditor()) {
 }
 
 $('#saveLyricsButton').addEventListener('click', () => saveLyrics());
+$('#onlineLyricsButton').addEventListener('click', async () => {
+  const button = $('#onlineLyricsButton');
+  button.disabled = true;
+  button.textContent = 'Recherche…';
+  try {
+    state.project = await api(`/api/projects/${state.project.id}/lyrics/online`, { method: 'POST' });
+    $('#lyricsEditor').dataset.version = '';
+    renderProject();
+    const match = state.project.lyrics_match || {};
+    toast(match.message || 'Recherche terminée.');
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; button.textContent = 'Chercher en ligne'; }
+});
+
+$('#pasteMatchButton').addEventListener('click', () => {
+  $('#pasteMatchBox').classList.remove('hidden');
+  $('#trustedLyricsInput').focus();
+});
+$('#cancelMatchButton').addEventListener('click', () => $('#pasteMatchBox').classList.add('hidden'));
+$('#applyMatchButton').addEventListener('click', async () => {
+  const text = $('#trustedLyricsInput').value.trim();
+  if (!text) return toast('Collez d’abord les paroles fiables.');
+  const button = $('#applyMatchButton');
+  button.disabled = true;
+  try {
+    state.project = await api(`/api/projects/${state.project.id}/lyrics/match`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+    });
+    $('#lyricsEditor').dataset.version = '';
+    $('#pasteMatchBox').classList.add('hidden');
+    renderProject();
+    toast(state.project.lyrics_match?.message || 'Paroles réalignées.');
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+});
 $('#distributeButton').addEventListener('click', () => {
   const texts = $('#pasteLyrics').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   if (!texts.length) return toast('Collez au moins une ligne de paroles.');

@@ -127,6 +127,21 @@
 
         <section class="editor-panel panel">
           <div class="panel-heading"><span>Paroles & synchronisation</span><small id="lineCount">0 ligne</small></div>
+          <div class="lyrics-match-tools">
+            <div>
+              <strong>Corriger les paroles</strong>
+              <small id="lyricsMatchStatus">Combinez un texte fiable avec le timing de Whisper.</small>
+            </div>
+            <button id="onlineLyricsButton" class="mini-button">Chercher en ligne</button>
+            <button id="pasteMatchButton" class="mini-button">Matcher un texte</button>
+          </div>
+          <div id="pasteMatchBox" class="paste-match-box hidden">
+            <textarea id="trustedLyricsInput" placeholder="Collez ici les paroles fiables trouvées en ligne…"></textarea>
+            <div>
+              <button id="cancelMatchButton" class="ghost-button">Annuler</button>
+              <button id="applyMatchButton" class="secondary-button">Réaligner avec Whisper</button>
+            </div>
+          </div>
           <div id="emptyLyrics" class="empty-lyrics">
             <p>Aucune parole n'a encore été reconnue.</p>
             <textarea id="pasteLyrics" placeholder="Collez les paroles ici, une ligne par phrase…"></textarea>
@@ -145,6 +160,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=4" defer></script>
+  <script src="/static/app.js?v=5" defer></script>
 </body>
 </html>

@@ -190,6 +190,19 @@ def process_project(project_id: str) -> None:
             )
         write_project(project)
 
+        if project.get("lyrics"):
+            _update(project, stage="transcription", progress=78, message="Recherche de paroles fiables en ligne")
+            try:
+                from .lyrics_online import improve_lyrics
+
+                project = improve_lyrics(project)
+            except Exception as exc:
+                project["lyrics_match"] = {
+                    "status": "error",
+                    "message": f"La recherche de paroles en ligne a échoué ({type(exc).__name__}).",
+                }
+            write_project(project)
+
         _update(project, stage="subtitles", progress=86, message="Génération des sous-titres")
         srt, ass = write_subtitles(folder, project.get("lyrics", []))
         project["files"].update({"srt": srt.name, "ass": ass.name})
