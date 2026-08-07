@@ -1,0 +1,4 @@
+-r requirements.txt
+demucs>=4.0.1
+whisperx>=3.4
+pip-system-certs>=5.3; platform_system == "Windows"

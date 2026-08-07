@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import shutil
+import uuid
+from pathlib import Path
+
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
+from .store import OUTPUTS_DIR, PROJECTS_DIR, ROOT, now_iso, project_dir, public_project, read_project, write_project
+
+
+ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
+MAX_UPLOAD_SIZE = 250 * 1024 * 1024
+
+app = FastAPI(title="Karaoké Studio", version="0.1.0")
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+app.mount("/media", StaticFiles(directory=PROJECTS_DIR), name="media")
+app.mount("/outputs", StaticFiles(directory=OUTPUTS_DIR), name="outputs")
+
+
+class LyricsPayload(BaseModel):
+    lines: list[dict] = Field(default_factory=list)
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(ROOT / "static" / "index.html")
+
+
+@app.get("/api/health")
+def health() -> dict:
+    import importlib.util
+    import shutil as system
+
+    return {
+        "ok": bool(system.which("ffmpeg") and system.which("ffprobe")),
+        "ffmpeg": bool(system.which("ffmpeg")),
+        "demucs": bool(importlib.util.find_spec("demucs")),
+        "whisperx": bool(importlib.util.find_spec("whisperx")),
+    }
+
+
+@app.post("/api/projects", status_code=201)
+def create_project(
+    background_tasks: BackgroundTasks,
+    audio: UploadFile = File(...),
+    title: str = Form(""),
+    language: str = Form("fr"),
+) -> dict:
+    original_name = Path(audio.filename or "song.wav").name
+    extension = Path(original_name).suffix.lower()
+    if extension not in ALLOWED_EXTENSIONS:
+        raise HTTPException(415, "Format audio non pris en charge.")
+
+    project_id = uuid.uuid4().hex
+    folder = project_dir(project_id)
+    folder.mkdir(parents=True, exist_ok=False)
+    source_name = f"source{extension}"
+    source_path = folder / source_name
+    size = 0
+    with source_path.open("wb") as destination:
+        while chunk := audio.file.read(1024 * 1024):
+            size += len(chunk)
+            if size > MAX_UPLOAD_SIZE:
+                destination.close()
+                shutil.rmtree(folder, ignore_errors=True)
+                raise HTTPException(413, "Le fichier dépasse la limite de 250 Mo.")
+            destination.write(chunk)
+
+    timestamp = now_iso()
+    project = {
+        "id": project_id,
+        "title": title.strip() or Path(original_name).stem,
+        "original_name": original_name,
+        "language": None if language == "auto" else language,
+        "status": "queued",
+        "stage": "queued",
+        "progress": 0,
+        "message": "En attente du traitement",
+        "warnings": [],
+        "lyrics": [],
+        "files": {"source": source_name},
+        "created_at": timestamp,
+        "updated_at": timestamp,
+    }
+    write_project(project)
+    background_tasks.add_task(process_project, project_id)
+    return public_project(project)
+
+
+@app.get("/api/projects/{project_id}")
+def get_project(project_id: str) -> dict:
+    try:
+        return public_project(read_project(project_id))
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+
+
+@app.put("/api/projects/{project_id}/lyrics")
+def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    project["lyrics"] = sorted(payload.lines, key=lambda line: float(line.get("start", 0)))
+    write_project(project)
+    project = refresh_subtitles(project_id)
+    return public_project(project)
+
+
+@app.post("/api/projects/{project_id}/render", status_code=202)
+def render(project_id: str, background_tasks: BackgroundTasks, variant: str = "clean") -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    if not project.get("files", {}).get("instrumental"):
+        raise HTTPException(409, "L'instrumental n'est pas encore prêt.")
+    if variant == "fidelity" and not project.get("files", {}).get("instrumental_fidelity"):
+        raise HTTPException(409, "La version fidèle n'est pas encore prête.")
+    background_tasks.add_task(render_project, project_id, variant)
+    return {"accepted": True, "project_id": project_id}
+
+
+@app.post("/api/projects/{project_id}/fidelity", status_code=202)
+def fidelity(project_id: str, background_tasks: BackgroundTasks) -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    if project.get("fidelity_status") == "processing":
+        raise HTTPException(409, "La version fidèle est déjà en cours de création.")
+    if project.get("files", {}).get("instrumental_fidelity"):
+        return {"accepted": False, "project_id": project_id, "already_ready": True}
+    background_tasks.add_task(generate_fidelity, project_id)
+    return {"accepted": True, "project_id": project_id}

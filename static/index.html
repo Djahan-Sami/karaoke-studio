@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Karaoké Studio</title>
+  <link rel="stylesheet" href="/static/style.css?v=3">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Accueil Karaoké Studio">
+      <span class="brand-mark">♫</span>
+      <span>Karaoké <b>Studio</b></span>
+    </a>
+    <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
+  </header>
+
+  <main>
+    <section id="welcomeView" class="welcome-view">
+      <div class="eyebrow">Votre musique, votre scène</div>
+      <h1>Transformez une chanson<br><span>en karaoké.</span></h1>
+      <p class="lead">Importez votre morceau. Nous isolons l'instrumental, synchronisons les paroles et préparons une vidéo prête à chanter.</p>
+
+      <form id="uploadForm" class="upload-card">
+        <label id="dropZone" class="drop-zone" for="audioInput">
+          <input id="audioInput" name="audio" type="file" accept="audio/*,.m4a" required>
+          <span class="upload-icon">↑</span>
+          <strong>Déposez votre chanson ici</strong>
+          <span>ou cliquez pour choisir un fichier</span>
+          <small>MP3, WAV, M4A, FLAC • 250 Mo maximum</small>
+        </label>
+        <div id="fileChoice" class="file-choice hidden"></div>
+        <div class="form-row">
+          <label>Titre
+            <input id="titleInput" name="title" type="text" placeholder="Détecté depuis le fichier">
+          </label>
+          <label>Langue des paroles
+            <select id="languageInput" name="language">
+              <option value="fr">Français</option>
+              <option value="en">Anglais</option>
+              <option value="es">Espagnol</option>
+              <option value="de">Allemand</option>
+              <option value="it">Italien</option>
+              <option value="auto">Détection automatique</option>
+            </select>
+          </label>
+        </div>
+        <button class="primary-button" type="submit"><span>Créer mon karaoké</span><b>→</b></button>
+      </form>
+      <p class="privacy-note">⌘ Traitement local — votre musique ne quitte pas cet ordinateur</p>
+    </section>
+
+    <section id="projectView" class="project-view hidden">
+      <div class="project-heading">
+        <button id="newProjectButton" class="ghost-button">← Nouvelle chanson</button>
+        <div>
+          <div class="eyebrow">Projet en cours</div>
+          <h2 id="projectTitle">Votre karaoké</h2>
+        </div>
+        <button id="renderButton" class="primary-button compact" disabled>Exporter la vidéo</button>
+      </div>
+
+      <div id="warningBox" class="warning-box hidden"></div>
+
+      <div id="progressCard" class="progress-card">
+        <div class="disc"><span>♪</span></div>
+        <div class="progress-content">
+          <div class="progress-top"><strong id="progressMessage">Préparation…</strong><span id="progressPercent">0%</span></div>
+          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          <div class="steps">
+            <span data-stage="analyse">Analyse</span>
+            <span data-stage="separation">Séparation</span>
+            <span data-stage="transcription">Paroles</span>
+            <span data-stage="subtitles">Sous-titres</span>
+            <span data-stage="ready">Terminé</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="workspace" class="workspace hidden">
+        <section class="preview-panel panel">
+          <div class="panel-heading"><span>Aperçu</span><small id="timeDisplay">00:00 / 00:00</small></div>
+          <div class="variant-switcher">
+            <button class="variant-button active" data-variant="clean">
+              <strong>Suppression maximale</strong><small>Voix la plus discrète</small>
+            </button>
+            <button class="variant-button" data-variant="fidelity" disabled>
+              <strong>Fidélité musicale</strong><small>Davantage d'instruments</small>
+            </button>
+          </div>
+          <div id="fidelityBox" class="fidelity-box">
+            <span id="fidelityMessage">Comparez avec une version qui préserve davantage le mix original.</span>
+            <button id="fidelityButton" class="mini-button">Générer la version fidèle</button>
+          </div>
+          <div class="karaoke-screen">
+            <div class="screen-glow"></div>
+            <div id="previousLine" class="lyric previous"></div>
+            <div id="currentLine" class="lyric current">Ajoutez des paroles pour commencer</div>
+            <div id="nextLine" class="lyric next"></div>
+          </div>
+          <audio id="karaokeAudio" controls></audio>
+          <div class="stem-links">
+            <a id="instrumentalLink" download>Instrumental</a>
+            <a id="vocalsLink" download>Voix isolée</a>
+            <a id="srtLink" download>Sous-titres SRT</a>
+          </div>
+        </section>
+
+        <section class="editor-panel panel">
+          <div class="panel-heading"><span>Paroles & synchronisation</span><small id="lineCount">0 ligne</small></div>
+          <div id="emptyLyrics" class="empty-lyrics">
+            <p>Aucune parole n'a encore été reconnue.</p>
+            <textarea id="pasteLyrics" placeholder="Collez les paroles ici, une ligne par phrase…"></textarea>
+            <button id="distributeButton" class="secondary-button">Créer un timing initial</button>
+          </div>
+          <div id="lyricsEditor" class="lyrics-editor"></div>
+          <div id="editorActions" class="editor-actions hidden">
+            <button id="addLineButton" class="ghost-button">+ Ajouter une ligne</button>
+            <button id="saveLyricsButton" class="secondary-button">Enregistrer les corrections</button>
+          </div>
+        </section>
+      </div>
+
+      <a id="videoResult" class="video-result hidden" download>Télécharger la vidéo karaoké ↓</a>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js?v=3" defer></script>
+</body>
+</html>

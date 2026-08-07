@@ -1,0 +1,329 @@
+const $ = (selector) => document.querySelector(selector);
+const state = { project: null, polling: null, selectedVariant: 'clean' };
+
+const welcomeView = $('#welcomeView');
+const projectView = $('#projectView');
+const uploadForm = $('#uploadForm');
+const audioInput = $('#audioInput');
+const dropZone = $('#dropZone');
+const fileChoice = $('#fileChoice');
+const audio = $('#karaokeAudio');
+
+function toast(message) {
+  const element = $('#toast');
+  element.textContent = message;
+  element.classList.remove('hidden');
+  setTimeout(() => element.classList.add('hidden'), 3500);
+}
+
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds)) return '00:00';
+  const minutes = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+async function api(url, options = {}) {
+  const response = await fetch(url, options);
+  if (!response.ok) {
+    let message = 'Une erreur est survenue.';
+    try { message = (await response.json()).detail || message; } catch (_) {}
+    throw new Error(message);
+  }
+  return response.json();
+}
+
+async function checkEngine() {
+  try {
+    const health = await api('/api/health');
+    const label = health.demucs && health.whisperx ? 'Moteur IA prêt' : 'Mode prototype';
+    $('#engineStatus').classList.toggle('ready', health.ok);
+    $('#engineStatus').lastChild.textContent = label;
+  } catch (_) {
+    $('#engineStatus').lastChild.textContent = 'Moteur indisponible';
+  }
+}
+
+function showFile(file) {
+  if (!file) return;
+  fileChoice.textContent = `♪ ${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo`;
+  fileChoice.classList.remove('hidden');
+  if (!$('#titleInput').value) $('#titleInput').value = file.name.replace(/\.[^.]+$/, '');
+}
+
+audioInput.addEventListener('change', () => showFile(audioInput.files[0]));
+['dragenter', 'dragover'].forEach(name => dropZone.addEventListener(name, event => {
+  event.preventDefault(); dropZone.classList.add('dragging');
+}));
+['dragleave', 'drop'].forEach(name => dropZone.addEventListener(name, event => {
+  event.preventDefault(); dropZone.classList.remove('dragging');
+}));
+dropZone.addEventListener('drop', event => {
+  const files = event.dataTransfer.files;
+  if (files.length) {
+    audioInput.files = files;
+    showFile(files[0]);
+  }
+});
+
+uploadForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!audioInput.files.length) return;
+  const button = uploadForm.querySelector('button[type=submit]');
+  button.disabled = true;
+  button.querySelector('span').textContent = 'Import en cours…';
+  const form = new FormData(uploadForm);
+  try {
+    state.project = await api('/api/projects', { method: 'POST', body: form });
+    history.replaceState({}, '', `/?project=${state.project.id}`);
+    welcomeView.classList.add('hidden');
+    projectView.classList.remove('hidden');
+    renderProject();
+    startPolling();
+  } catch (error) {
+    toast(error.message);
+    button.disabled = false;
+    button.querySelector('span').textContent = 'Créer mon karaoké';
+  }
+});
+
+function startPolling() {
+  clearInterval(state.polling);
+  state.polling = setInterval(loadProject, 1200);
+  loadProject();
+}
+
+async function loadProject() {
+  if (!state.project) return;
+  try {
+    state.project = await api(`/api/projects/${state.project.id}`);
+    renderProject();
+    const fidelityDone = !state.project.fidelity_status || ['ready', 'error'].includes(state.project.fidelity_status);
+    if ((state.project.status === 'ready' || state.project.status === 'error') && fidelityDone) clearInterval(state.polling);
+  } catch (error) { toast(error.message); }
+}
+
+const stageOrder = ['analyse', 'separation', 'transcription', 'subtitles', 'ready'];
+function renderProject() {
+  const project = state.project;
+  $('#projectTitle').textContent = project.title;
+  $('#progressMessage').textContent = project.message;
+  $('#progressPercent').textContent = `${project.progress || 0}%`;
+  $('#progressBar').style.width = `${project.progress || 0}%`;
+  const activeIndex = stageOrder.indexOf(project.stage);
+  document.querySelectorAll('.steps span').forEach((step, index) => {
+    step.classList.toggle('active', index === activeIndex);
+    step.classList.toggle('done', index < activeIndex || project.stage === 'ready');
+  });
+
+  const warnings = project.warnings || [];
+  $('#warningBox').classList.toggle('hidden', warnings.length === 0);
+  $('#warningBox').innerHTML = warnings.map(item => `<div>⚠ ${escapeHtml(item)}</div>`).join('');
+
+  if (project.status === 'ready' || project.status === 'rendering') {
+    $('#workspace').classList.remove('hidden');
+    $('#renderButton').disabled = project.status === 'rendering';
+    bindMedia(project);
+    renderEditor();
+    updateKaraoke();
+    renderFidelity(project);
+  }
+  if (project.status === 'error') {
+    $('#warningBox').classList.remove('hidden');
+    $('#warningBox').innerHTML = `✕ ${escapeHtml(project.message)}`;
+  }
+  if (project.output_url) {
+    $('#videoResult').href = project.output_url;
+    $('#videoResult').classList.remove('hidden');
+  }
+}
+
+function bindMedia(project) {
+  const selectedSource = state.selectedVariant === 'fidelity'
+    ? project.media?.instrumental_fidelity
+    : project.media?.instrumental;
+  if (selectedSource && audio.dataset.src !== selectedSource) {
+    const currentTime = audio.currentTime || 0;
+    const wasPlaying = !audio.paused;
+    audio.src = selectedSource;
+    audio.dataset.src = selectedSource;
+    audio.addEventListener('loadedmetadata', () => {
+      audio.currentTime = Math.min(currentTime, audio.duration || currentTime);
+      if (wasPlaying) audio.play().catch(() => {});
+    }, { once: true });
+  }
+  const links = [
+    ['#instrumentalLink', selectedSource],
+    ['#vocalsLink', project.media?.vocals],
+    ['#srtLink', project.media?.srt],
+  ];
+  links.forEach(([selector, href]) => {
+    const element = $(selector);
+    element.classList.toggle('hidden', !href);
+    if (href) element.href = href;
+  });
+  $('#instrumentalLink').textContent = state.selectedVariant === 'fidelity'
+    ? 'Instrumental fidèle'
+    : 'Instrumental propre';
+}
+
+function renderFidelity(project) {
+  const ready = Boolean(project.media?.instrumental_fidelity);
+  const processing = project.fidelity_status === 'processing';
+  const fidelityTab = document.querySelector('[data-variant="fidelity"]');
+  fidelityTab.disabled = !ready;
+  $('#fidelityBox').classList.toggle('hidden', ready);
+  $('#fidelityButton').disabled = processing;
+  $('#fidelityButton').textContent = processing
+    ? `Analyse en cours… ${project.fidelity_progress || 0}%`
+    : project.fidelity_status === 'error' ? 'Réessayer' : 'Générer la version fidèle';
+  $('#fidelityMessage').textContent = processing
+    ? (project.fidelity_message || 'Création de la version fidèle')
+    : project.fidelity_status === 'error'
+      ? (project.fidelity_message || 'La génération a échoué.')
+      : 'Comparez avec une version qui préserve davantage le mix original.';
+  $('#renderButton').textContent = state.selectedVariant === 'fidelity'
+    ? 'Exporter la vidéo fidèle'
+    : 'Exporter la vidéo';
+}
+
+document.querySelectorAll('.variant-button').forEach(button => button.addEventListener('click', () => {
+  if (button.disabled) return;
+  state.selectedVariant = button.dataset.variant;
+  document.querySelectorAll('.variant-button').forEach(item => item.classList.toggle('active', item === button));
+  bindMedia(state.project);
+  renderFidelity(state.project);
+  toast(state.selectedVariant === 'fidelity' ? 'Version fidèle sélectionnée.' : 'Suppression maximale sélectionnée.');
+}));
+
+$('#fidelityButton').addEventListener('click', async () => {
+  try {
+    await api(`/api/projects/${state.project.id}/fidelity`, { method: 'POST' });
+    state.project.fidelity_status = 'processing';
+    renderFidelity(state.project);
+    startPolling();
+  } catch (error) { toast(error.message); }
+});
+
+function escapeHtml(value) {
+  const div = document.createElement('div');
+  div.textContent = value ?? '';
+  return div.innerHTML;
+}
+
+function renderEditor() {
+  const lines = state.project.lyrics || [];
+  $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
+  $('#editorActions').classList.toggle('hidden', lines.length === 0);
+  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
+  const editor = $('#lyricsEditor');
+  if (editor.dataset.version === state.project.updated_at) return;
+  editor.dataset.version = state.project.updated_at;
+  editor.innerHTML = lines.map((line, index) => `
+    <div class="lyric-row" data-index="${index}">
+      <input class="time start" type="number" min="0" step="0.1" value="${Number(line.start || 0).toFixed(1)}" aria-label="Début">
+      <input class="time end" type="number" min="0" step="0.1" value="${Number(line.end || 0).toFixed(1)}" aria-label="Fin">
+      <input class="text" type="text" value="${escapeHtml(line.text)}" aria-label="Paroles">
+      <button class="delete-line" title="Supprimer">×</button>
+    </div>`).join('');
+}
+
+function readEditor() {
+  return [...document.querySelectorAll('.lyric-row')].map(row => ({
+    start: Number(row.querySelector('.start').value),
+    end: Number(row.querySelector('.end').value),
+    text: row.querySelector('.text').value.trim(),
+    words: [],
+  })).filter(line => line.text);
+}
+
+$('#lyricsEditor').addEventListener('click', event => {
+  if (event.target.classList.contains('delete-line')) event.target.closest('.lyric-row').remove();
+});
+
+$('#addLineButton').addEventListener('click', () => {
+  const lines = readEditor();
+  const start = lines.length ? lines.at(-1).end : audio.currentTime;
+  state.project.lyrics = [...lines, { start, end: start + 3, text: '', words: [] }];
+  $('#lyricsEditor').dataset.version = '';
+  renderEditor();
+  $('#lyricsEditor').lastElementChild.querySelector('.text').focus();
+});
+
+async function saveLyrics(lines = readEditor()) {
+  try {
+    state.project = await api(`/api/projects/${state.project.id}/lyrics`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines }),
+    });
+    renderProject();
+    toast('Paroles enregistrées.');
+  } catch (error) { toast(error.message); }
+}
+
+$('#saveLyricsButton').addEventListener('click', () => saveLyrics());
+$('#distributeButton').addEventListener('click', () => {
+  const texts = $('#pasteLyrics').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!texts.length) return toast('Collez au moins une ligne de paroles.');
+  const duration = state.project.audio?.duration || audio.duration || texts.length * 4;
+  const intro = Math.min(8, duration * .08);
+  const available = Math.max(texts.length * 2, duration - intro - 3);
+  const slot = available / texts.length;
+  const lines = texts.map((text, index) => ({
+    text, start: Number((intro + index * slot).toFixed(2)),
+    end: Number((intro + (index + 1) * slot - .15).toFixed(2)), words: [],
+  }));
+  saveLyrics(lines);
+});
+
+audio.addEventListener('timeupdate', updateKaraoke);
+audio.addEventListener('loadedmetadata', updateKaraoke);
+function updateKaraoke() {
+  const lines = state.project?.lyrics || [];
+  const time = audio.currentTime;
+  const index = lines.findIndex(line => time >= line.start && time < line.end);
+  const currentIndex = index >= 0 ? index : lines.findLastIndex(line => line.start <= time);
+  const current = lines[currentIndex];
+  $('#previousLine').textContent = lines[currentIndex - 1]?.text || '';
+  $('#nextLine').textContent = lines[currentIndex + 1]?.text || '';
+  if (current) {
+    if (current.words?.length) {
+      $('#currentLine').innerHTML = current.words.map(word => `<span class="word ${time >= word.start ? 'sung' : ''}">${escapeHtml(word.text)}</span>`).join(' ');
+    } else {
+      const progress = Math.max(0, Math.min(1, (time - current.start) / Math.max(.1, current.end - current.start)));
+      $('#currentLine').innerHTML = `<span style="background:linear-gradient(90deg,var(--yellow) ${progress * 100}%,#e4e7ef ${progress * 100}%);background-clip:text;-webkit-background-clip:text;color:transparent">${escapeHtml(current.text)}</span>`;
+    }
+  } else $('#currentLine').textContent = lines.length ? '♪ ♪ ♪' : 'Ajoutez des paroles pour commencer';
+  $('#timeDisplay').textContent = `${formatTime(time)} / ${formatTime(audio.duration)}`;
+  document.querySelectorAll('.lyric-row').forEach((row, rowIndex) => row.classList.toggle('active', rowIndex === currentIndex));
+}
+
+$('#renderButton').addEventListener('click', async () => {
+  try {
+    await saveLyrics();
+    await api(`/api/projects/${state.project.id}/render?variant=${state.selectedVariant}`, { method: 'POST' });
+    $('#renderButton').disabled = true;
+    startPolling();
+    toast('Export vidéo lancé.');
+  } catch (error) { toast(error.message); }
+});
+
+$('#newProjectButton').addEventListener('click', () => { window.location.href = '/'; });
+
+async function restoreProjectFromUrl() {
+  const projectId = new URLSearchParams(window.location.search).get('project');
+  if (!projectId) return;
+  try {
+    state.project = await api(`/api/projects/${projectId}`);
+    welcomeView.classList.add('hidden');
+    projectView.classList.remove('hidden');
+    renderProject();
+    const fidelityDone = !state.project.fidelity_status || ['ready', 'error'].includes(state.project.fidelity_status);
+    if (state.project.status !== 'ready' || !fidelityDone) startPolling();
+  } catch (error) {
+    history.replaceState({}, '', '/');
+    toast(error.message);
+  }
+}
+
+checkEngine();
+restoreProjectFromUrl();

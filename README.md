@@ -1,0 +1,159 @@
+# Karaoke Studio
+
+> Turn a song into an editable karaoke project, entirely on your own computer.
+
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-local%20web%20app-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+
+Karaoke Studio is a local-first web application that separates vocals from music, transcribes sung lyrics, aligns every word with the audio, and exports a ready-to-sing karaoke video.
+
+The project was designed as a practical experiment around music source separation and time-aligned speech recognition. Audio files, model outputs, lyrics, and exports remain local and are excluded from Git.
+
+## Highlights
+
+- Import MP3, WAV, M4A, AAC, FLAC, OGG, or Opus files.
+- Separate vocals and accompaniment with Demucs.
+- Compare two accompaniment strategies:
+  - **Maximum removal** for quieter residual vocals.
+  - **Musical fidelity** for better preservation of ambiguous instruments.
+- Transcribe and align lyrics word by word with WhisperX.
+- Correct text and timings in a browser-based editor.
+- Preview karaoke highlighting in real time.
+- Export MP4 video plus SRT and ASS subtitles.
+- Run locally without uploading songs to a third-party service.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Song] --> B[Demucs separation]
+    B --> C[Accompaniment]
+    B --> D[Isolated vocals]
+    D --> E[WhisperX transcription]
+    E --> F[Word-level alignment]
+    C --> G[Karaoke editor]
+    F --> G
+    G --> H[FFmpeg export]
+```
+
+## Quick start
+
+### Requirements
+
+- Python 3.11
+- FFmpeg and FFprobe available from the command line
+- Several gigabytes of free disk space for AI models
+- An NVIDIA GPU is optional; CPU processing is supported but slower
+
+### Installation
+
+```bash
+git clone <repository-url>
+cd karaoke-studio
+
+python -m venv .venv
+```
+
+Activate the environment:
+
+```bash
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+
+# macOS / Linux
+source .venv/bin/activate
+```
+
+Install the application and AI dependencies:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements-ai.txt
+```
+
+Start the local server:
+
+```bash
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+For interface development without the AI packages, install only `requirements.txt`. The app will use a lightweight FFmpeg preview mode.
+
+## Quality modes
+
+| Mode | Model and reconstruction | Best for | Trade-off |
+|---|---|---|---|
+| Maximum removal | `htdemucs`, sum of non-vocal stems | Cleaner karaoke vocals removal | May remove instruments mistaken for vocals |
+| Musical fidelity | `htdemucs_ft`, original mix minus vocal estimate | Preserving more of the original arrangement | Slower and may retain faint vocal traces |
+
+The fine-tuned mode is considerably slower on CPU. Results depend on the production style, vocal effects, stereo placement, and frequency overlap between voice and instruments.
+
+## Project structure
+
+```text
+app/
+  main.py          HTTP API and local web server
+  pipeline.py      separation, transcription, and video rendering
+  store.py         local project persistence
+  subtitles.py     SRT and ASS generation
+static/
+  index.html       single-page interface
+  app.js           editor and player behavior
+  style.css        visual design
+tests/             fast automated checks
+work/              local songs and intermediate files, ignored by Git
+outputs/           generated videos, ignored by Git
+```
+
+## Configuration
+
+Environment variables are optional:
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
+| `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
+| `KARAOKE_OUTPUTS_DIR` | Export directory | `outputs` |
+
+## Tests
+
+Install the development requirements, then run:
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+The GitHub Actions workflow runs the lightweight test suite on every push and pull request. AI models are intentionally not downloaded during CI.
+
+## Privacy and copyright
+
+Karaoke Studio processes files locally. The repository ignores imported songs, separated stems, model caches, lyrics projects, and rendered videos.
+
+You are responsible for having the rights required to process, publish, or distribute any music and lyrics used with the application. No copyrighted song is included in this repository.
+
+## Current limitations
+
+- Source separation is probabilistic and cannot preserve every instrument perfectly.
+- Sung-word recognition is less reliable than ordinary speech recognition.
+- CPU processing can take several minutes per song.
+- The local job runner is intended for one user and is not yet a production queue.
+
+## Roadmap
+
+- Dedicated BS-RoFormer separation option.
+- Better line breaking and lyric confidence review.
+- Pitch and tempo controls.
+- Background image and video themes.
+- Persistent recent-project browser.
+- Packaged desktop release.
+
+## Built with
+
+[Demucs](https://github.com/facebookresearch/demucs), [WhisperX](https://github.com/m-bain/whisperX), [FFmpeg](https://ffmpeg.org/), [FastAPI](https://fastapi.tiangolo.com/), and a vanilla HTML/CSS/JavaScript interface.
+
+## License
+
+No open-source license has been selected yet. Add a license before encouraging third-party reuse or contributions.

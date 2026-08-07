@@ -1,0 +1,1 @@
+"""Karaoké Studio local application."""
