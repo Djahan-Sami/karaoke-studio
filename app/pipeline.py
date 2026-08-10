@@ -48,6 +48,21 @@ def probe_audio(path: Path) -> dict[str, Any]:
     }
 
 
+def validate_video_export(path: Path) -> None:
+    result = _run([
+        "ffprobe", "-v", "error", "-show_entries",
+        "format=duration:stream=codec_name,codec_type",
+        "-of", "json", str(path),
+    ])
+    data = json.loads(result.stdout)
+    streams = data.get("streams") or []
+    duration = float((data.get("format") or {}).get("duration") or 0)
+    has_video = any(stream.get("codec_type") == "video" for stream in streams)
+    has_audio = any(stream.get("codec_type") == "audio" for stream in streams)
+    if duration <= 0 or not has_video or not has_audio:
+        raise RuntimeError("Le fichier vidéo généré est incomplet.")
+
+
 def _separate_with_demucs(source: Path, folder: Path) -> tuple[Path, Path]:
     demucs_dir = folder / "_demucs"
     _run([
@@ -270,6 +285,9 @@ def render_project(project_id: str, variant: str = "clean") -> None:
     title = "".join(character if character.isalnum() or character in "-_ " else "" for character in project["title"]).strip() or project_id
     variant_label = "fidele" if variant == "fidelity" else "propre"
     output = OUTPUTS_DIR / f"{title}-{variant_label}-{project_id[:8]}.mp4"
+    partial = output.with_name(f".{output.stem}.partial.mp4")
+    previous_video = project.get("files", {}).pop("video", None)
+    previous_output_url = project.pop("output_url", None)
     try:
         project["status"] = "rendering"
         _update(project, stage="export", progress=15, message="Création de la vidéo karaoké")
@@ -277,13 +295,21 @@ def render_project(project_id: str, variant: str = "clean") -> None:
             "ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x090f1f:s=1280x720:r=30",
             "-i", str(instrumental), "-vf", "ass=lyrics.ass", "-shortest",
             "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", str(output),
+            "-tag:v", "avc1", "-c:a", "aac", "-b:a", "192k",
+            "-movflags", "+faststart", str(partial),
         ], cwd=folder)
+        validate_video_export(partial)
+        os.replace(partial, output)
         project["files"]["video"] = output.name
         project["output_url"] = f"/outputs/{output.name}"
         project["status"] = "ready"
         _update(project, stage="ready", progress=100, message="Vidéo exportée")
     except Exception as exc:
+        partial.unlink(missing_ok=True)
+        if previous_video:
+            project["files"]["video"] = previous_video
+        if previous_output_url:
+            project["output_url"] = previous_output_url
         project["status"] = "error"
         project["stage"] = "error"
         project["message"] = f"Échec de l'export : {exc}"

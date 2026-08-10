@@ -158,10 +158,10 @@ function renderProject() {
     $('#warningBox').classList.remove('hidden');
     $('#warningBox').innerHTML = `✕ ${escapeHtml(project.message)}`;
   }
-  if (project.output_url) {
-    $('#videoResult').href = project.output_url;
-    $('#videoResult').classList.remove('hidden');
-  }
+  const videoResult = $('#videoResult');
+  videoResult.classList.toggle('hidden', !project.output_url);
+  if (project.output_url) videoResult.href = project.output_url;
+  else videoResult.removeAttribute('href');
 }
 
 function bindMedia(project) {
@@ -314,14 +314,18 @@ $('#addLineButton').addEventListener('click', () => {
   $('#lyricsEditor').lastElementChild.querySelector('.text').focus();
 });
 
-async function saveLyrics(lines = readEditor(), validateTiming = false) {
+async function saveLyrics(lines = readEditor(), validateTiming = false, updateInterface = true) {
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines, validate_timing: validateTiming }),
     });
-    renderProject();
+    if (updateInterface) renderProject();
     toast('Paroles enregistrées.');
-  } catch (error) { toast(error.message); }
+    return true;
+  } catch (error) {
+    toast(error.message);
+    return false;
+  }
 }
 
 $('#saveLyricsButton').addEventListener('click', () => saveLyrics());
@@ -475,13 +479,26 @@ $('#renderButton').addEventListener('click', async () => {
   if (['version_mismatch', 'alignment_failed'].includes(state.project.lyrics_match?.status)) {
     return toast('Corrigez ou validez d’abord les paroles de cette version.');
   }
+  const renderButton = $('#renderButton');
+  renderButton.disabled = true;
+  $('#videoResult').classList.add('hidden');
+  $('#videoResult').removeAttribute('href');
   try {
-    await saveLyrics();
+    const saved = await saveLyrics(readEditor(), false, false);
+    if (!saved) {
+      renderButton.disabled = false;
+      return;
+    }
+    renderButton.disabled = true;
+    $('#videoResult').classList.add('hidden');
+    $('#videoResult').removeAttribute('href');
     await api(`/api/projects/${state.project.id}/render?variant=${state.selectedVariant}`, { method: 'POST' });
-    $('#renderButton').disabled = true;
     startPolling();
     toast('Export vidéo lancé.');
-  } catch (error) { toast(error.message); }
+  } catch (error) {
+    renderButton.disabled = false;
+    toast(error.message);
+  }
 });
 
 $('#newProjectButton').addEventListener('click', () => { window.location.href = '/'; });

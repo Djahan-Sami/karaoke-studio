@@ -1,3 +1,5 @@
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -5,6 +7,7 @@ from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
 from app.main import LyricsPayload, app, render, update_lyrics
+from app.pipeline import render_project
 from app.url_import import validate_youtube_url
 
 
@@ -94,3 +97,49 @@ def test_explicit_manual_validation_unlocks_timing(monkeypatch) -> None:
     assert result["lyrics_match"]["status"] == "manual"
     assert result["lyrics_match"]["applied"] is True
     assert "lyrics_alignment_review" not in result
+
+
+def test_video_is_published_only_after_complete_validation(tmp_path, monkeypatch) -> None:
+    output_folder = tmp_path / "outputs"
+    output_folder.mkdir()
+    project = {
+        "id": "project123456",
+        "title": "Titre test",
+        "status": "ready",
+        "files": {
+            "instrumental": "instrumental.wav",
+            "video": "ancien.mp4",
+        },
+        "output_url": "/outputs/ancien.mp4",
+    }
+    ffmpeg_commands: list[list[str]] = []
+
+    def fake_run(command: list[str], cwd=None):
+        if command[0] == "ffmpeg":
+            ffmpeg_commands.append(command)
+            assert "output_url" not in project
+            assert "video" not in project["files"]
+            Path(command[-1]).write_bytes(b"complete mp4")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, json.dumps({
+            "format": {"duration": "10.0"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "h264"},
+                {"codec_type": "audio", "codec_name": "aac"},
+            ],
+        }), "")
+
+    monkeypatch.setattr("app.pipeline.OUTPUTS_DIR", output_folder)
+    monkeypatch.setattr("app.pipeline.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.pipeline.refresh_subtitles", lambda _project_id: project)
+    monkeypatch.setattr("app.pipeline.project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr("app.pipeline.write_project", lambda _project: None)
+    monkeypatch.setattr("app.pipeline._run", fake_run)
+
+    render_project(project["id"])
+
+    final = output_folder / "Titre test-propre-project1.mp4"
+    assert final.read_bytes() == b"complete mp4"
+    assert not list(output_folder.glob("*.partial.mp4"))
+    assert project["output_url"] == "/outputs/Titre test-propre-project1.mp4"
+    assert "+faststart" in ffmpeg_commands[0]
