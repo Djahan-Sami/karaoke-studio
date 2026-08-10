@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="stylesheet" href="/static/style.css?v=6">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -133,9 +133,13 @@
               <small id="lyricsMatchStatus">Combinez un texte fiable avec le timing de Whisper.</small>
             </div>
             <button id="onlineLyricsButton" class="mini-button">Chercher en ligne</button>
-            <button id="pasteMatchButton" class="mini-button" aria-controls="pasteMatchBox" aria-expanded="false">Version live / remix</button>
             <button id="lyricsSettingsButton" class="mini-button">Musixmatch</button>
           </div>
+          <button id="pasteMatchButton" class="remix-callout" aria-controls="pasteMatchBox" aria-expanded="false">
+            <span class="remix-callout-icon" aria-hidden="true">↻</span>
+            <span><strong>Version live, remix ou reprise ?</strong><small>Collez les paroles exactes de cet enregistrement et adaptez leur synchronisation.</small></span>
+            <span class="remix-callout-action">Adapter les paroles →</span>
+          </button>
           <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
           <div id="lyricsSettingsBox" class="lyrics-settings-box hidden">
             <label>Clé API Musixmatch
