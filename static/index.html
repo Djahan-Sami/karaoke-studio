@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -133,7 +133,7 @@
               <small id="lyricsMatchStatus">Combinez un texte fiable avec le timing de Whisper.</small>
             </div>
             <button id="onlineLyricsButton" class="mini-button">Chercher en ligne</button>
-            <button id="pasteMatchButton" class="mini-button">Matcher un texte</button>
+            <button id="pasteMatchButton" class="mini-button" aria-controls="pasteMatchBox" aria-expanded="false">Version live / remix</button>
             <button id="lyricsSettingsButton" class="mini-button">Musixmatch</button>
           </div>
           <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
@@ -148,10 +148,15 @@
             </div>
           </div>
           <div id="pasteMatchBox" class="paste-match-box hidden">
-            <textarea id="trustedLyricsInput" placeholder="Collez ici les paroles fiables trouvées en ligne…"></textarea>
+            <div class="paste-match-intro">
+              <strong>Adapter les paroles à cette version</strong>
+              <p>Conçu pour les remix, versions live, reprises et montages différents de l’original. Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
+              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent dans cette version.</small>
+            </div>
+            <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
             <div>
               <button id="cancelMatchButton" class="ghost-button">Annuler</button>
-              <button id="applyMatchButton" class="secondary-button">Réaligner avec Whisper</button>
+              <button id="applyMatchButton" class="secondary-button">Aligner cette version</button>
             </div>
           </div>
           <div id="emptyLyrics" class="empty-lyrics">
@@ -172,6 +177,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=6" defer></script>
+  <script src="/static/app.js?v=7" defer></script>
 </body>
 </html>

@@ -139,6 +139,10 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .lyrics-match-tools small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .lyrics-match-tools small a { color: var(--cyan); }
 .paste-match-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }
+.paste-match-intro { margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgba(88,224,219,.18); border-radius: 10px; background: rgba(88,224,219,.055); }
+.paste-match-intro strong { color: var(--cyan); font-size: 13px; }
+.paste-match-intro p { margin: 6px 0; color: #c5ccda; font-size: 12px; line-height: 1.5; }
+.paste-match-intro small { color: var(--muted); font-size: 10px; line-height: 1.45; }
 .paste-match-box textarea { min-height: 150px; padding: 12px; resize: vertical; line-height: 1.5; }
 .paste-match-box > div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .lyrics-settings-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }

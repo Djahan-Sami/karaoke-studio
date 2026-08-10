@@ -20,7 +20,7 @@ The project was designed as a practical experiment around music source separatio
 - Transcribe and align lyrics word by word with WhisperX.
 - Correct Whisper text with synchronized lyrics from LRCLIB or an optional Musixmatch account.
 - Use Genius as an experimental fallback, then align its plain lyrics with Whisper timings.
-- Realign pasted trusted lyrics against Whisper timings when no catalog match exists.
+- Adapt pasted lyrics to live versions, remixes, covers, and alternate edits by matching them against the recording's Whisper timings.
 - Correct text and timings in a browser-based editor.
 - Preview and export smooth word-by-word karaoke highlighting with a two-second upcoming-line cue.
 - Export MP4 video plus SRT and ASS subtitles.

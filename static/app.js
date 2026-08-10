@@ -331,6 +331,7 @@ $('#onlineLyricsButton').addEventListener('click', async () => {
 
 $('#pasteMatchButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.remove('hidden');
+  $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
   $('#trustedLyricsInput').focus();
 });
 $('#lyricsSettingsButton').addEventListener('click', async () => {
@@ -359,10 +360,13 @@ $('#saveLyricsSettingsButton').addEventListener('click', async () => {
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; }
 });
-$('#cancelMatchButton').addEventListener('click', () => $('#pasteMatchBox').classList.add('hidden'));
+$('#cancelMatchButton').addEventListener('click', () => {
+  $('#pasteMatchBox').classList.add('hidden');
+  $('#pasteMatchButton').setAttribute('aria-expanded', 'false');
+});
 $('#applyMatchButton').addEventListener('click', async () => {
   const text = $('#trustedLyricsInput').value.trim();
-  if (!text) return toast('Collez d’abord les paroles fiables.');
+  if (!text) return toast('Collez d’abord les paroles exactes de cette version.');
   const button = $('#applyMatchButton');
   button.disabled = true;
   try {
@@ -371,6 +375,7 @@ $('#applyMatchButton').addEventListener('click', async () => {
     });
     $('#lyricsEditor').dataset.version = '';
     $('#pasteMatchBox').classList.add('hidden');
+    $('#pasteMatchButton').setAttribute('aria-expanded', 'false');
     renderProject();
     toast(state.project.lyrics_match?.message || 'Paroles réalignées.');
   } catch (error) { toast(error.message); }
