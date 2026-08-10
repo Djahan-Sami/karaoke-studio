@@ -1,4 +1,5 @@
 from app.lyrics_online import (
+    _plain_lines,
     align_plain_lyrics,
     find_online_lyrics,
     improve_lyrics,
@@ -7,6 +8,7 @@ from app.lyrics_online import (
     song_identity,
     suggested_lyrics_sources,
 )
+from app.forced_alignment import alignment_chunks
 
 
 def test_song_identity_uses_youtube_title_and_uploader() -> None:
@@ -43,6 +45,30 @@ def test_plain_lyrics_keep_whisper_timing_but_correct_words() -> None:
     assert lines[0]["start"] == 10.0
     assert lines[0]["end"] == 12.0
     assert confidence >= 0.4
+
+
+def test_plain_lyrics_drop_genius_recommendations() -> None:
+    text = """Première ligne
+You might also like
+Titre 1
+Artiste 1
+Titre 2
+Artiste 2
+Titre 3
+Artiste 3
+Deuxième ligne"""
+    assert _plain_lines(text) == ["Première ligne", "Deuxième ligne"]
+
+
+def test_alignment_chunks_expand_collapsed_timing() -> None:
+    lines = [
+        {"text": "un deux trois quatre cinq", "start": 10.0, "end": 10.5},
+        {"text": "six sept huit neuf dix", "start": 10.5, "end": 11.0},
+    ]
+    chunks = alignment_chunks(lines, 100.0)
+    assert chunks[0]["first"] == 0
+    assert chunks[0]["last"] == 2
+    assert chunks[0]["end"] - chunks[0]["start"] >= 18
 
 
 def test_supplied_text_is_saved_as_matched_lyrics() -> None:

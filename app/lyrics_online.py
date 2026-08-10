@@ -320,11 +320,22 @@ def parse_lrc(text: str, total_duration: float = 0) -> list[dict[str, Any]]:
 
 
 def _plain_lines(text: str) -> list[str]:
-    return [
-        line.strip()
-        for line in text.splitlines()
-        if line.strip() and not SECTION_LINE.match(line) and not line.lstrip().startswith("*******")
-    ]
+    lines: list[str] = []
+    genius_suggestions_remaining = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or SECTION_LINE.match(line) or line.lstrip().startswith("*******"):
+            continue
+        if _normalize(line) == "youmightalsolike":
+            # A plain-text copy from Genius can contain three recommendations
+            # (title + artist) in the middle of the lyrics.
+            genius_suggestions_remaining = 6
+            continue
+        if genius_suggestions_remaining:
+            genius_suggestions_remaining -= 1
+            continue
+        lines.append(line)
+    return lines
 
 
 def align_plain_lyrics(text: str, transcription: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
@@ -433,6 +444,28 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         confidence = float(source.get("catalog_score") or 0)
     else:
         matched, confidence = align_plain_lyrics(str(source["text"]), project.get("lyrics") or [])
+        if supplied_text is not None and matched:
+            files = project.get("files") or {}
+            vocals_name = files.get("vocals")
+            if project.get("id") and vocals_name:
+                from .forced_alignment import force_align_lyrics
+                from .store import project_dir
+
+                try:
+                    acoustic, acoustic_confidence, aligned_chunks, total_chunks = force_align_lyrics(
+                        matched,
+                        project_dir(str(project["id"])) / str(vocals_name),
+                        str(project.get("language") or "fr"),
+                        duration,
+                    )
+                except Exception:
+                    acoustic, acoustic_confidence, aligned_chunks, total_chunks = [], 0.0, 0, 0
+                if acoustic and aligned_chunks:
+                    matched = acoustic
+                    confidence = acoustic_confidence
+                    source["provider"] = "Alignement acoustique"
+                    source["attribution"] = "Paroles fournies par l’utilisateur"
+                    source["alignment_chunks"] = {"aligned": aligned_chunks, "total": total_chunks}
     if not matched or confidence < 0.18:
         project["lyrics_match"] = {
             "status": "low_confidence",
@@ -444,6 +477,8 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
 
     project.setdefault("lyrics_transcribed", project.get("lyrics") or [])
     project["lyrics"] = matched
+    if supplied_text is not None:
+        project["trusted_lyrics_text"] = supplied_text
     project["lyrics_match"] = {
         "status": "matched",
         "provider": source["provider"],
@@ -452,6 +487,11 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         "artist": source.get("artist"),
         "attribution": source.get("attribution"),
         "source_url": source.get("source_url"),
-        "message": f"Paroles rapprochées avec {source['provider']}.",
+        "alignment_chunks": source.get("alignment_chunks"),
+        "message": (
+            "Paroles alignées directement sur la voix isolée."
+            if source["provider"] == "Alignement acoustique"
+            else f"Paroles rapprochées avec {source['provider']}."
+        ),
     }
     return project

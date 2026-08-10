@@ -368,7 +368,9 @@ $('#applyMatchButton').addEventListener('click', async () => {
   const text = $('#trustedLyricsInput').value.trim();
   if (!text) return toast('Collez d’abord les paroles exactes de cette version.');
   const button = $('#applyMatchButton');
+  const idleLabel = button.textContent;
   button.disabled = true;
+  button.textContent = 'Écoute et alignement en cours…';
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics/match`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
@@ -379,7 +381,10 @@ $('#applyMatchButton').addEventListener('click', async () => {
     renderProject();
     toast(state.project.lyrics_match?.message || 'Paroles réalignées.');
   } catch (error) { toast(error.message); }
-  finally { button.disabled = false; }
+  finally {
+    button.disabled = false;
+    button.textContent = idleLabel;
+  }
 });
 $('#distributeButton').addEventListener('click', () => {
   const texts = $('#pasteLyrics').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
