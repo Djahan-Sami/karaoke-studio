@@ -140,7 +140,7 @@ function renderProject() {
     step.classList.toggle('done', index < activeIndex || project.stage === 'ready');
   });
 
-  const warnings = project.warnings || [];
+  const warnings = [...new Set(project.warnings || [])];
   $('#warningBox').classList.toggle('hidden', warnings.length === 0);
   $('#warningBox').innerHTML = warnings.map(item => `<div>⚠ ${escapeHtml(item)}</div>`).join('');
 
@@ -256,19 +256,23 @@ function renderEditor() {
     ? `<span>Ouvrir une source puis coller le texte :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
     : '';
   const review = state.project.lyrics_alignment_review;
+  const timingUnverified = ['version_mismatch', 'alignment_failed'].includes(match.status);
   $('#timingReviewBox').classList.toggle('hidden', !review);
   if (review) {
     $('#timingReviewSummary').textContent = `${review.matched_lines} ligne(s) retrouvée(s) sur ${review.total_lines}. Les lignes ci-dessous n’ont pas été forcées artificiellement dans l’audio.`;
-    $('#timingReviewLines').innerHTML = (review.unmatched_lines || []).slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('');
+    const unmatched = review.unmatched_lines || [];
+    const remaining = Math.max(0, unmatched.length - 8);
+    $('#timingReviewLines').innerHTML = unmatched.slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('')
+      + (remaining ? `<li class="more-lines">… et ${remaining} autre(s) ligne(s)</li>` : '');
   }
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
-  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
+  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${timingUnverified ? ' · non vérifié' : ''}`;
   const editor = $('#lyricsEditor');
   if (editor.dataset.version === state.project.updated_at) return;
   editor.dataset.version = state.project.updated_at;
   editor.innerHTML = lines.map((line, index) => `
-    <div class="lyric-row ${line.timing_status === 'review' ? 'timing-review' : ''}" data-index="${index}" title="${escapeHtml((line.timing_issues || []).join(' · '))}">
+    <div class="lyric-row ${timingUnverified ? 'timing-unverified' : (line.timing_status === 'review' ? 'timing-review' : '')}" data-index="${index}" title="${timingUnverified ? 'Timing non vérifié pour cette version' : escapeHtml((line.timing_issues || []).join(' · '))}">
       <input class="time start" type="number" min="0" step="0.1" value="${Number(line.start || 0).toFixed(1)}" aria-label="Début">
       <input class="time end" type="number" min="0" step="0.1" value="${Number(line.end || 0).toFixed(1)}" aria-label="Fin">
       <input class="text" type="text" value="${escapeHtml(line.text)}" aria-label="Paroles">
@@ -310,10 +314,10 @@ $('#addLineButton').addEventListener('click', () => {
   $('#lyricsEditor').lastElementChild.querySelector('.text').focus();
 });
 
-async function saveLyrics(lines = readEditor()) {
+async function saveLyrics(lines = readEditor(), validateTiming = false) {
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines }),
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines, validate_timing: validateTiming }),
     });
     renderProject();
     toast('Paroles enregistrées.');
@@ -375,6 +379,14 @@ $('#reviewLyricsButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.remove('hidden');
   $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
   $('#trustedLyricsInput').focus();
+});
+$('#validateTimingButton').addEventListener('click', async () => {
+  const button = $('#validateTimingButton');
+  button.disabled = true;
+  try {
+    await saveLyrics(readEditor(), true);
+    toast('Timing validé manuellement. L’export est maintenant disponible.');
+  } finally { button.disabled = false; }
 });
 $('#applyMatchButton').addEventListener('click', async () => {
   const text = $('#trustedLyricsInput').value.trim();

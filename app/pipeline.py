@@ -253,9 +253,10 @@ def generate_fidelity(project_id: str) -> None:
     except Exception as exc:
         project["fidelity_status"] = "error"
         project["fidelity_message"] = f"Échec de la version fidèle : {type(exc).__name__}"
-        project.setdefault("warnings", []).append(
-            "La version haute fidélité n'a pas pu être créée ; la version standard reste disponible."
-        )
+        warning = "La version haute fidélité n'a pas pu être créée ; la version standard reste disponible."
+        warnings = project.setdefault("warnings", [])
+        if warning not in warnings:
+            warnings.append(warning)
         write_project(project)
 
 

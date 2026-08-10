@@ -150,6 +150,9 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .timing-review-box p { margin: 6px 0 8px; color: #c5ccda; font-size: 11px; line-height: 1.45; }
 .timing-review-box ul { max-height: 110px; margin: 0 0 10px; padding-left: 20px; overflow-y: auto; color: #9da7bd; font-size: 10px; }
 .timing-review-box .secondary-button { width: 100%; }
+.timing-review-box .manual-validation-note { display: block; margin: 10px 2px 5px; color: #9da7bd; font-size: 9px; text-align: center; }
+.timing-review-box .ghost-button { width: 100%; color: #ffc477; border: 1px solid rgba(255,180,80,.3); background: rgba(255,180,80,.06); text-align: center; }
+.timing-review-box .more-lines { color: #ffc477; font-weight: 700; }
 .paste-match-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }
 .paste-match-intro { margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgba(88,224,219,.18); border-radius: 10px; background: rgba(88,224,219,.055); }
 .paste-match-intro strong { color: var(--cyan); font-size: 13px; }
@@ -172,6 +175,7 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .lyric-row .delete-line { padding: 4px; color: #6d758a; border: 0; background: transparent; cursor: pointer; font-size: 18px; }
 .lyric-row.active { background: rgba(255,215,94,.06); }
 .lyric-row.timing-review { box-shadow: inset 3px 0 #ffb35c; background: rgba(255,156,70,.045); }
+.lyric-row.timing-unverified { box-shadow: inset 3px 0 #ff765c; background: rgba(255,90,70,.055); }
 .editor-actions { display: flex; align-items: center; justify-content: space-between; padding: 14px; border-top: 1px solid var(--line); }
 .video-result { display: block; width: fit-content; margin: 18px auto; padding: 13px 20px; border-radius: 12px; color: #10131e; background: var(--yellow); text-decoration: none; font-weight: 700; }
 .toast { position: fixed; right: 25px; bottom: 25px; z-index: 10; max-width: 350px; padding: 14px 18px; border-radius: 12px; color: white; background: #1a2642; box-shadow: 0 15px 50px #0008; }

@@ -26,6 +26,7 @@ app.mount("/outputs", StaticFiles(directory=OUTPUTS_DIR), name="outputs")
 
 class LyricsPayload(BaseModel):
     lines: list[dict] = Field(default_factory=list)
+    validate_timing: bool = False
 
 
 class UrlImportPayload(BaseModel):
@@ -183,13 +184,22 @@ def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
     except FileNotFoundError:
         raise HTTPException(404, "Projet introuvable.") from None
     project["lyrics"] = sorted(payload.lines, key=lambda line: float(line.get("start", 0)))
-    project.pop("lyrics_alignment_review", None)
-    project["lyrics_match"] = {
-        "status": "manual",
-        "applied": True,
-        "provider": "Correction manuelle",
-        "message": "Timing validé par correction manuelle.",
-    }
+    timing_blocked = project.get("lyrics_match", {}).get("status") in {"version_mismatch", "alignment_failed"}
+    if payload.validate_timing:
+        project.pop("lyrics_alignment_review", None)
+        project["lyrics_match"] = {
+            "status": "manual",
+            "applied": True,
+            "provider": "Correction manuelle",
+            "message": "Timing entièrement vérifié et validé manuellement.",
+        }
+    elif not timing_blocked:
+        project["lyrics_match"] = {
+            "status": "manual",
+            "applied": True,
+            "provider": "Correction manuelle",
+            "message": "Corrections manuelles enregistrées.",
+        }
     write_project(project)
     project = refresh_subtitles(project_id)
     return public_project(project)

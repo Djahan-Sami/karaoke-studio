@@ -4,7 +4,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
-from app.main import app, render
+from app.main import LyricsPayload, app, render, update_lyrics
 from app.url_import import validate_youtube_url
 
 
@@ -60,3 +60,37 @@ def test_render_is_blocked_when_lyrics_do_not_match_version(monkeypatch) -> None
     with pytest.raises(HTTPException) as error:
         render("live", BackgroundTasks())
     assert error.value.status_code == 409
+
+
+def test_saving_does_not_silently_validate_blocked_timing(monkeypatch) -> None:
+    project = {
+        "id": "live",
+        "lyrics": [{"text": "ancienne", "start": 1.0, "end": 2.0}],
+        "lyrics_match": {"status": "version_mismatch", "applied": False},
+        "lyrics_alignment_review": {"unmatched_lines": ["ligne"]},
+    }
+    monkeypatch.setattr("app.main.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.main.write_project", lambda _project: None)
+    monkeypatch.setattr("app.main.refresh_subtitles", lambda _project_id: project)
+    result = update_lyrics("live", LyricsPayload(lines=[{"text": "corrigée", "start": 2.0, "end": 3.0}]))
+    assert result["lyrics_match"]["status"] == "version_mismatch"
+    assert "lyrics_alignment_review" in result
+
+
+def test_explicit_manual_validation_unlocks_timing(monkeypatch) -> None:
+    project = {
+        "id": "live",
+        "lyrics": [{"text": "ligne", "start": 1.0, "end": 2.0}],
+        "lyrics_match": {"status": "version_mismatch", "applied": False},
+        "lyrics_alignment_review": {"unmatched_lines": ["ligne"]},
+    }
+    monkeypatch.setattr("app.main.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.main.write_project", lambda _project: None)
+    monkeypatch.setattr("app.main.refresh_subtitles", lambda _project_id: project)
+    result = update_lyrics(
+        "live",
+        LyricsPayload(lines=project["lyrics"], validate_timing=True),
+    )
+    assert result["lyrics_match"]["status"] == "manual"
+    assert result["lyrics_match"]["applied"] is True
+    assert "lyrics_alignment_review" not in result
