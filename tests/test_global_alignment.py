@@ -1,8 +1,12 @@
-from app.global_alignment import add_transcription_hints, select_monotonic_candidates
+from app.global_alignment import _display_words, add_transcription_hints, select_monotonic_candidates
 
 
 def _candidate(start: float, score: float = 0.7) -> dict:
     return {"start": start, "end": start + 1, "score": score, "words": []}
+
+
+def test_punctuation_only_token_is_not_treated_as_a_sung_word() -> None:
+    assert _display_words("Oh Gaelle ! Je viens") == ["Oh", "Gaelle", "Je", "viens"]
 
 
 def test_global_selection_keeps_repeated_choruses_in_order() -> None:
@@ -26,6 +30,24 @@ def test_global_selection_can_skip_an_absent_line() -> None:
     assert selected[0]["start"] == 10
     assert selected[1] is None
     assert selected[2]["start"] == 20
+
+
+def test_global_selection_rejects_overlapping_lines() -> None:
+    first = {"start": 10.0, "end": 15.0, "score": 0.8, "words": []}
+    overlapping = {"start": 12.0, "end": 13.0, "score": 0.95, "words": []}
+    following = {"start": 16.0, "end": 17.0, "score": 0.8, "words": []}
+    selected = select_monotonic_candidates([[first], [overlapping], [following]])
+    assert not (selected[0] is not None and selected[1] is not None)
+    assert selected[2] == following
+
+
+def test_coarse_transcription_cannot_outvote_good_acoustic_evidence() -> None:
+    candidate = _candidate(80.0, 0.45)
+    selected = select_monotonic_candidates(
+        [[candidate]],
+        coarse_lines=[{"start": 5.0, "end": 6.0}],
+    )
+    assert selected == [candidate]
 
 
 def test_transcription_is_only_used_as_a_candidate_hint() -> None:

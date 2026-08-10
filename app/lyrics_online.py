@@ -37,10 +37,17 @@ def _tokens(text: str) -> list[str]:
 
 def song_identity(project: dict[str, Any]) -> tuple[str, str]:
     metadata = project.get("source_metadata") or {}
-    artist = str(metadata.get("artist") or metadata.get("uploader") or "").strip()
+    artist = str(metadata.get("artist") or "").strip()
     track = str(metadata.get("track") or project.get("title") or metadata.get("title") or "").strip()
     artist = re.sub(r"\s+-\s+Topic$", "", artist, flags=re.IGNORECASE).strip()
     track = TITLE_NOISE.sub(" ", track).strip(" -–—")
+
+    # Radio/live uploads are often titled `Programme : Artist "Track"` while
+    # the uploader is a third party. Treat the quoted song identity as stronger
+    # evidence than the channel name.
+    session = re.search(r":\s*([^:\"“”]+?)\s*[\"“]([^\"”]+)[\"”]", track)
+    if session:
+        artist, track = session.group(1).strip(), session.group(2).strip()
 
     for separator in (" - ", " – ", " — "):
         if separator in track:
@@ -48,6 +55,8 @@ def song_identity(project: dict[str, Any]) -> tuple[str, str]:
             if not artist or _normalize(possible_artist) in _normalize(artist) or _normalize(artist) in _normalize(possible_artist):
                 artist, track = possible_artist.strip(), possible_track.strip()
             break
+    if not artist:
+        artist = str(metadata.get("uploader") or "").strip()
     return track, artist
 
 
@@ -135,6 +144,81 @@ def parse_genius_lyrics_html(page: str) -> str:
         elif cleaned and cleaned[-1] != "":
             cleaned.append("")
     return "\n".join(cleaned).strip()
+
+
+class _ParolesNetLyricsParser(HTMLParser):
+    """Read only the direct, unadorned lyric blocks from a Paroles.net page."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.depth = 0
+        self.article_depth: int | None = None
+        self.block_depth: int | None = None
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag not in _GeniusLyricsParser._VOID_TAGS:
+            self.depth += 1
+        classes = set(str(attributes.get("class") or "").split())
+        if self.article_depth is None and tag == "article" and "lyrics" in classes:
+            self.article_depth = self.depth
+        elif (
+            self.article_depth is not None
+            and self.block_depth is None
+            and tag == "div"
+            and self.depth == self.article_depth + 1
+            and not attrs
+        ):
+            self.block_depth = self.depth
+        elif tag == "br" and self.block_depth is not None:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _GeniusLyricsParser._VOID_TAGS:
+            return
+        if self.block_depth == self.depth:
+            self.block_depth = None
+            self.parts.append("\n")
+        if self.article_depth == self.depth:
+            self.article_depth = None
+        self.depth = max(0, self.depth - 1)
+
+    def handle_data(self, data: str) -> None:
+        if self.block_depth is not None:
+            self.parts.append(data)
+
+
+def parse_paroles_net_html(page: str) -> str:
+    parser = _ParolesNetLyricsParser()
+    parser.feed(page)
+    return "\n".join(
+        line for line in (re.sub(r"\s+", " ", part).strip() for part in "".join(parser.parts).splitlines())
+        if line
+    )
+
+
+def _slug(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.casefold())
+    ascii_text = "".join(character for character in decomposed if not unicodedata.combining(character))
+    return re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+
+
+def _from_paroles_net(track: str, artist: str) -> dict[str, Any] | None:
+    page_url = f"https://www.paroles.net/{_slug(artist)}/paroles-{_slug(track)}"
+    text = parse_paroles_net_html(_request_text(page_url) or "")
+    if len(_tokens(text)) < 8:
+        return None
+    return {
+        "provider": "Paroles.net (expérimental)",
+        "track": track,
+        "artist": artist,
+        "kind": "plain",
+        "text": text,
+        "catalog_score": 0.92,
+        "attribution": "Paroles récupérées depuis Paroles.net",
+        "source_url": page_url,
+    }
 
 
 def _candidate_score(candidate: dict[str, Any], track: str, artist: str, duration: float) -> float:
@@ -279,12 +363,99 @@ def _from_genius(track: str, artist: str) -> dict[str, Any] | None:
     }
 
 
+def _transcription_tokens(project: dict[str, Any]) -> list[str]:
+    tokens: list[str] = []
+    for segment in project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []:
+        segment_tokens = [
+            _normalize(str(word.get("text") or word.get("word") or ""))
+            for word in (segment.get("words") or [])
+        ] or [_normalize(word) for word in _tokens(str(segment.get("text") or ""))]
+        segment_tokens = [token for token in segment_tokens if token]
+        if len(segment_tokens) >= 10:
+            most_common = max((segment_tokens.count(token) for token in set(segment_tokens)), default=0)
+            if most_common / len(segment_tokens) >= 0.65:
+                continue
+        tokens.extend(segment_tokens)
+    return tokens
+
+
+def _adapt_numeric_variants(text: str, transcription: list[dict[str, Any]]) -> tuple[str, list[dict[str, str]]]:
+    """Adapt a number only when caption context proves a live-version change."""
+    heard = [
+        (str(word.get("text") or word.get("word") or "").strip(), _normalize(str(word.get("text") or word.get("word") or "")))
+        for segment in transcription
+        for word in (segment.get("words") or [])
+    ]
+    heard = [(raw, normalized) for raw, normalized in heard if normalized]
+    adaptations: list[dict[str, str]] = []
+    result_lines: list[str] = []
+    for line in text.splitlines():
+        changed = line
+        source_words = _tokens(line)
+        normalized = [_normalize(word) for word in source_words]
+        for source_index, source_word in enumerate(source_words):
+            if not source_word.isdigit():
+                continue
+            following = normalized[source_index + 1:source_index + 4]
+            previous = normalized[source_index - 1] if source_index else ""
+            for heard_index, (raw_heard, normalized_heard) in enumerate(heard):
+                if not normalized_heard.isdigit() or normalized_heard == source_word:
+                    continue
+                heard_following = [item[1] for item in heard[heard_index + 1:heard_index + 1 + len(following)]]
+                heard_previous = [item[1] for item in heard[max(0, heard_index - 3):heard_index]]
+                if following and heard_following == following and (not previous or previous in heard_previous):
+                    changed = re.sub(rf"\b{re.escape(source_word)}\b", raw_heard, changed, count=1)
+                    adaptations.append({"from": source_word, "to": raw_heard, "line": changed})
+                    break
+        result_lines.append(changed)
+    return "\n".join(result_lines), adaptations
+
+
+def _version_similarity(source: dict[str, Any], heard: list[str]) -> float:
+    comparable_text = LRC_TIMESTAMP.sub("", str(source.get("text") or ""))
+    expected = [_normalize(word) for word in _tokens(comparable_text)]
+    expected = [word for word in expected if word]
+    if not expected or not heard:
+        return 0.0
+    matcher = SequenceMatcher(None, expected, heard, autojunk=False)
+    matched = sum(block.size for block in matcher.get_matching_blocks())
+    # Coverage of the recording matters more than coverage of a possibly longer
+    # catalogue version (live sessions commonly omit or repeat sections).
+    heard_coverage = matched / max(1, len(heard))
+    expected_coverage = matched / max(1, len(expected))
+    return round(heard_coverage * 0.68 + expected_coverage * 0.32, 3)
+
+
 def find_online_lyrics(project: dict[str, Any]) -> dict[str, Any] | None:
     track, artist = song_identity(project)
     if not track or not artist:
         return None
     duration = float((project.get("audio") or {}).get("duration") or (project.get("source_metadata") or {}).get("duration") or 0)
-    return _from_musixmatch(track, artist, duration) or _from_lrclib(track, artist, duration) or _from_genius(track, artist)
+    candidates = [
+        candidate
+        for candidate in (
+            _from_musixmatch(track, artist, duration),
+            _from_lrclib(track, artist, duration),
+            _from_paroles_net(track, artist),
+            _from_genius(track, artist),
+        )
+        if candidate
+    ]
+    if not candidates:
+        return None
+
+    heard = _transcription_tokens(project)
+    for candidate in candidates:
+        candidate["version_similarity"] = _version_similarity(candidate, heard)
+    if heard:
+        return max(
+            candidates,
+            key=lambda candidate: (
+                float(candidate.get("version_similarity") or 0) * 0.78
+                + float(candidate.get("catalog_score") or 0) * 0.22
+            ),
+        )
+    return max(candidates, key=lambda candidate: float(candidate.get("catalog_score") or 0))
 
 
 def suggested_lyrics_sources(project: dict[str, Any]) -> list[dict[str, str]]:
@@ -438,6 +609,13 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         }
         return project
 
+    version_adaptations: list[dict[str, str]] = []
+    if source.get("kind") == "plain" and project.get("source_captions"):
+        source = dict(source)
+        source["text"], version_adaptations = _adapt_numeric_variants(
+            str(source.get("text") or ""), project["source_captions"]
+        )
+
     duration = float((project.get("audio") or {}).get("duration") or 0)
     alignment_meta: dict[str, Any] | None = None
     quality: dict[str, Any] | None = None
@@ -445,7 +623,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)
     else:
-        transcription = project.get("lyrics_transcribed") or project.get("lyrics") or []
+        transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
         matched, confidence = align_plain_lyrics(str(source["text"]), transcription)
         files = project.get("files") or {}
         if project.get("id") and files.get("vocals") and matched:
@@ -535,6 +713,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         "source_url": source.get("source_url"),
         "alignment": alignment_meta,
         "quality": quality,
+        "version_adaptations": version_adaptations,
         "message": (
             f"Alignement global terminé : {review_count} ligne(s) restent à vérifier."
             if review_count

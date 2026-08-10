@@ -15,8 +15,10 @@ def analyze_alignment_quality(lines: list[dict[str, Any]]) -> dict[str, Any]:
         end = float(line.get("end") or start)
         words = line.get("words") or []
         duration = max(0.0, end - start)
-        issues: list[str] = []
-        severity = "reliable"
+        issues: list[str] = list(line.get("timing_issues") or [])
+        severity = str(line.get("timing_status") or "reliable")
+        if severity not in {"reliable", "review", "unreliable"}:
+            severity = "reliable"
 
         if not words:
             issues.append("Aucun timing mot à mot")
@@ -44,8 +46,8 @@ def analyze_alignment_quality(lines: list[dict[str, Any]]) -> dict[str, Any]:
             if rate > 7.0:
                 issues.append("Paroles anormalement comprimées")
                 severity = "review" if severity == "reliable" else severity
-            if max(word_durations, default=0) > 5.0:
-                issues.append("Un mot dépasse cinq secondes")
+            if max(word_durations, default=0) > 3.0:
+                issues.append("Un mot dépasse trois secondes")
                 severity = "review" if severity == "reliable" else severity
             if any(
                 float(word.get("start") or 0) < start - 0.05

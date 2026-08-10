@@ -1,6 +1,20 @@
 from app.alignment_quality import analyze_alignment_quality
 
 
+def test_quality_preserves_an_existing_single_track_review() -> None:
+    report = analyze_alignment_quality([{
+        "text": "ligne trouvée",
+        "start": 1.0,
+        "end": 2.0,
+        "words": [{"text": "ligne", "start": 1.0, "end": 1.4, "score": 0.8}],
+        "timing_status": "review",
+        "timing_issues": ["Une seule piste audio confirme ce passage"],
+    }])
+    assert report["status"] == "review"
+    assert report["review_count"] == 1
+    assert report["lines"][0]["issues"] == ["Une seule piste audio confirme ce passage"]
+
+
 def test_quality_flags_stretched_lyrics() -> None:
     words = [
         {"text": f"mot{i}", "start": float(i), "end": float(i) + 0.2, "score": 0.7}
@@ -15,7 +29,7 @@ def test_quality_flags_stretched_lyrics() -> None:
     }])
     assert report["status"] == "review"
     assert "Paroles anormalement étirées" in report["lines"][0]["issues"]
-    assert "Un mot dépasse cinq secondes" in report["lines"][0]["issues"]
+    assert "Un mot dépasse trois secondes" in report["lines"][0]["issues"]
 
 
 def test_quality_rejects_overlap_and_missing_words() -> None:

@@ -13,7 +13,10 @@ SAMPLE_RATE = 16_000
 
 
 def _display_words(text: str) -> list[str]:
-    return re.findall(r"[^\s]+", text.strip())
+    # A lyrics site may put punctuation in its own whitespace-delimited token
+    # (`Gaelle !`). Punctuation has no phoneme and must not become a required
+    # aligned word.
+    return [word for word in re.findall(r"[^\s]+", text.strip()) if any(character.isalnum() for character in word)]
 
 
 def _normalize_text(text: str) -> str:
@@ -211,16 +214,18 @@ def select_monotonic_candidates(
     coarse_lines = coarse_lines or []
     for line_index, candidates in enumerate(candidates_by_line):
         expanded: list[tuple[float, float, list[dict[str, Any] | None]]] = []
-        for total, previous_start, choices in beam:
-            expanded.append((total - 0.03, previous_start, choices + [None]))
+        for total, previous_end, choices in beam:
+            expanded.append((total - 0.03, previous_end, choices + [None]))
             for candidate in candidates:
-                if float(candidate["start"]) < previous_start + 0.12:
+                if float(candidate["start"]) < previous_end - 0.08:
                     continue
                 score = float(candidate.get("score") or 0) - 0.32
                 if line_index < len(coarse_lines):
                     coarse_start = float(coarse_lines[line_index].get("start") or 0)
-                    score -= min(0.35, abs(float(candidate["start"]) - coarse_start) / 80)
-                expanded.append((total + score, float(candidate["start"]), choices + [candidate]))
+                    # ASR is a hint only. A remix or live version can diverge by
+                    # tens of seconds, so it must never outweigh acoustic proof.
+                    score -= min(0.08, abs(float(candidate["start"]) - coarse_start) / 300)
+                expanded.append((total + score, float(candidate["end"]), choices + [candidate]))
 
         expanded.sort(key=lambda state: state[0], reverse=True)
         deduplicated: dict[tuple[int, int], tuple[float, float, list[dict[str, Any] | None]]] = {}
@@ -232,6 +237,51 @@ def select_monotonic_candidates(
                 break
         beam = list(deduplicated.values())
     return max(beam, key=lambda state: state[0])[2] if beam else [None] * len(candidates_by_line)
+
+
+def _emission_cache_path(audio_path: Path, language: str) -> Path:
+    safe_language = re.sub(r"[^a-z0-9_-]+", "-", language.casefold()) or "unknown"
+    return audio_path.with_name(f".{audio_path.name}.{safe_language}.ctc-cache.pt")
+
+
+def _cached_emissions(audio_path: Path, language: str) -> dict[str, Any] | None:
+    import torch
+
+    cache_path = _emission_cache_path(audio_path, language)
+    if not cache_path.exists():
+        return None
+    try:
+        cached = torch.load(cache_path, map_location="cpu", weights_only=True)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return None
+    signature = cached.get("signature") if isinstance(cached, dict) else None
+    stat = audio_path.stat()
+    if signature != [stat.st_size, stat.st_mtime_ns]:
+        return None
+    if not cached.get("dictionary") or cached.get("emissions") is None or cached.get("times") is None:
+        return None
+    return cached
+
+
+def _save_emission_cache(
+    audio_path: Path,
+    language: str,
+    emissions: Any,
+    times: Any,
+    dictionary: dict[str, int],
+) -> None:
+    import torch
+
+    stat = audio_path.stat()
+    cache_path = _emission_cache_path(audio_path, language)
+    temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
+    torch.save({
+        "signature": [stat.st_size, stat.st_mtime_ns],
+        "emissions": emissions,
+        "times": times,
+        "dictionary": dictionary,
+    }, temporary)
+    os.replace(temporary, cache_path)
 
 
 def add_transcription_hints(
@@ -313,20 +363,35 @@ def global_force_align_lyrics(
     import whisperx
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, metadata = whisperx.load_align_model(language_code=language, device=device)
-    dictionary = metadata["dictionary"]
-    blank_id = next((value for key, value in dictionary.items() if key in {"[pad]", "<pad>", "-"}), 0)
+    model = None
+    metadata = None
     all_candidates: list[list[list[dict[str, Any]]]] = []
 
     for audio_path in audio_paths:
         if not audio_path.exists():
             continue
-        audio = torch.from_numpy(whisperx.load_audio(str(audio_path)))
-        emissions, times = _extract_emissions(model, metadata["type"], audio, device)
-        all_candidates.append([
-            line_candidates(str(line.get("text") or ""), emissions, times, dictionary, blank_id)
-            for line in lines
-        ])
+        cached = _cached_emissions(audio_path, language)
+        if cached:
+            emissions, times = cached["emissions"], cached["times"]
+            dictionary = cached["dictionary"]
+        else:
+            if model is None or metadata is None:
+                model, metadata = whisperx.load_align_model(language_code=language, device=device)
+            dictionary = metadata["dictionary"]
+            audio = torch.from_numpy(whisperx.load_audio(str(audio_path)))
+            emissions, times = _extract_emissions(model, metadata["type"], audio, device)
+            _save_emission_cache(audio_path, language, emissions, times, dictionary)
+        blank_id = next((value for key, value in dictionary.items() if key in {"[pad]", "<pad>", "-"}), 0)
+        candidates_for_text: dict[str, list[dict[str, Any]]] = {}
+        audio_candidates: list[list[dict[str, Any]]] = []
+        for line in lines:
+            text = str(line.get("text") or "")
+            if text not in candidates_for_text:
+                candidates_for_text[text] = line_candidates(
+                    text, emissions, times, dictionary, blank_id, limit=24
+                )
+            audio_candidates.append(candidates_for_text[text])
+        all_candidates.append(audio_candidates)
 
     if not all_candidates:
         return [], {"status": "unavailable"}
@@ -375,8 +440,9 @@ def global_force_align_lyrics(
         words = line["words"]
         for word_index, word in enumerate(words):
             boundary = float(words[word_index + 1]["start"]) - 0.02 if word_index + 1 < len(words) else next_start - 0.04
-            natural_end = max(float(word["end"]), float(word["start"]) + 0.1)
-            word["end"] = round(max(natural_end, min(boundary, float(word["start"]) + 4.0)), 3)
+            cap = float(word["start"]) + 2.5
+            natural_end = min(cap, max(float(word["end"]), float(word["start"]) + 0.1))
+            word["end"] = round(min(cap, max(natural_end, min(boundary, cap))), 3)
         line["end"] = round(max(float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
     scores = [float(candidate.get("score") or 0) for candidate in selected if candidate]
     return aligned, {

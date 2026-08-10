@@ -6,6 +6,23 @@ from types import SimpleNamespace
 import app.url_import as url_import
 
 
+def test_youtube_json3_is_kept_as_timing_hints() -> None:
+    lines = url_import.parse_youtube_json3({
+        "events": [{
+            "tStartMs": 1000,
+            "dDurationMs": 2000,
+            "segs": [
+                {"utf8": "bonjour"},
+                {"utf8": " le", "tOffsetMs": 500},
+                {"utf8": " monde", "tOffsetMs": 900},
+            ],
+        }],
+    })
+    assert lines[0]["text"] == "bonjour le monde"
+    assert [word["start"] for word in lines[0]["words"]] == [1.0, 1.5, 1.9]
+    assert lines[0]["words"][-1]["end"] == 2.48
+
+
 def test_import_downloads_one_source_then_starts_pipeline(tmp_path, monkeypatch) -> None:
     project = {
         "id": "project-id",

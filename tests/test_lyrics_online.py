@@ -1,13 +1,34 @@
 from app.lyrics_online import (
+    _adapt_numeric_variants,
     _plain_lines,
     align_plain_lyrics,
     find_online_lyrics,
     improve_lyrics,
     parse_genius_lyrics_html,
+    parse_paroles_net_html,
     parse_lrc,
     song_identity,
     suggested_lyrics_sources,
 )
+
+
+def test_caption_context_adapts_a_live_numeric_variant() -> None:
+    captions = [{
+        "words": [
+            {"text": "bientôt"},
+            {"text": "21"},
+            {"text": "ans"},
+            {"text": "mais"},
+            {"text": "toi"},
+        ],
+    }]
+    text, changes = _adapt_numeric_variants(
+        "Tu as bientôt 47 ans mais toi tu chantes",
+        captions,
+    )
+    assert text == "Tu as bientôt 21 ans mais toi tu chantes"
+    assert changes[0]["from"] == "47"
+    assert changes[0]["to"] == "21"
 
 
 def test_song_identity_uses_youtube_title_and_uploader() -> None:
@@ -16,6 +37,14 @@ def test_song_identity_uses_youtube_title_and_uploader() -> None:
         "source_metadata": {"uploader": "Lorenzo"},
     }
     assert song_identity(project) == ("Freestyle Du Sale", "Lorenzo")
+
+
+def test_song_identity_extracts_artist_and_track_from_radio_session() -> None:
+    project = {
+        "title": 'La Session France Info : Stupeflip "Gaelle"',
+        "source_metadata": {"uploader": "Nfurter"},
+    }
+    assert song_identity(project) == ("Gaelle", "Stupeflip")
 
 
 def test_parse_lrc_creates_timed_lines() -> None:
@@ -181,9 +210,22 @@ def test_parse_genius_lyrics_html_keeps_only_lyrics() -> None:
     assert parse_genius_lyrics_html(page) == "[Intro]\nBonjour le monde\n\nDeuxième ligne\n\n[Outro]\nAu revoir"
 
 
+def test_parse_paroles_net_html_ignores_ads_and_headings() -> None:
+    page = """
+    <article class="lyrics">
+      <h2>Paroles de la chanson</h2>
+      <div>Première ligne<br>Deuxième ligne<br></div>
+      <div class="ad"><script>publicité</script></div>
+      <div>Troisième ligne<br></div>
+    </article>
+    """
+    assert parse_paroles_net_html(page) == "Première ligne\nDeuxième ligne\nTroisième ligne"
+
+
 def test_find_online_lyrics_uses_genius_as_catalog_fallback(monkeypatch) -> None:
     monkeypatch.setattr("app.lyrics_online._from_musixmatch", lambda *args: None)
     monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: None)
+    monkeypatch.setattr("app.lyrics_online._from_paroles_net", lambda *args: None)
     monkeypatch.setattr(
         "app.lyrics_online._from_genius",
         lambda track, artist: {"provider": "Genius (expérimental)", "track": track, "artist": artist},
@@ -196,4 +238,38 @@ def test_find_online_lyrics_uses_genius_as_catalog_fallback(monkeypatch) -> None
         "provider": "Genius (expérimental)",
         "track": "Freestyle Du Sale",
         "artist": "Lorenzo",
+        "version_similarity": 0.0,
     }
+
+
+def test_find_online_lyrics_prefers_the_version_heard_in_audio(monkeypatch) -> None:
+    alternate = {
+        "provider": "Alternative",
+        "track": "Titre",
+        "artist": "Artiste",
+        "kind": "plain",
+        "text": "un refrain entièrement différent",
+        "catalog_score": 1.0,
+    }
+    recording = {
+        "provider": "Version enregistrée",
+        "track": "Titre",
+        "artist": "Artiste",
+        "kind": "plain",
+        "text": "bonjour le monde voici le refrain entendu",
+        "catalog_score": 0.9,
+    }
+    monkeypatch.setattr("app.lyrics_online._from_musixmatch", lambda *args: alternate)
+    monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: None)
+    monkeypatch.setattr("app.lyrics_online._from_paroles_net", lambda *args: recording)
+    monkeypatch.setattr("app.lyrics_online._from_genius", lambda *args: None)
+    source = find_online_lyrics({
+        "title": "Artiste - Titre",
+        "source_metadata": {"uploader": "Artiste"},
+        "lyrics_transcribed": [{
+            "text": "bonjour le monde voici le refrain entendu",
+            "words": [{"text": word} for word in "bonjour le monde voici le refrain entendu".split()],
+        }],
+    })
+    assert source["provider"] == "Version enregistrée"
+    assert source["version_similarity"] == 1.0

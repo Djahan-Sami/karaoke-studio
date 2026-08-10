@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
 
 from .pipeline import process_project
 from .store import project_dir, read_project, write_project
@@ -16,6 +18,54 @@ YOUTUBE_HOSTS = {
     "music.youtube.com",
     "youtu.be",
 }
+
+
+def parse_youtube_json3(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert YouTube ASR captions into timing hints, never display lyrics."""
+    lines: list[dict[str, Any]] = []
+    for event in data.get("events") or []:
+        event_start = float(event.get("tStartMs") or 0) / 1000
+        event_end = event_start + float(event.get("dDurationMs") or 0) / 1000
+        segments = [segment for segment in (event.get("segs") or []) if str(segment.get("utf8") or "").strip()]
+        if not segments:
+            continue
+        words: list[dict[str, Any]] = []
+        for index, segment in enumerate(segments):
+            text = str(segment.get("utf8") or "").strip()
+            start = event_start + float(segment.get("tOffsetMs") or 0) / 1000
+            following = (
+                event_start + float(segments[index + 1].get("tOffsetMs") or 0) / 1000
+                if index + 1 < len(segments)
+                else min(event_end, start + 0.6)
+            )
+            words.append({
+                "text": text,
+                "start": round(start, 3),
+                "end": round(max(start + 0.08, following - 0.02), 3),
+            })
+        lines.append({
+            "text": " ".join(word["text"] for word in words),
+            "start": words[0]["start"],
+            "end": words[-1]["end"],
+            "words": words,
+        })
+    return lines
+
+
+def _youtube_timing_captions(info: dict[str, Any], language: str) -> list[dict[str, Any]]:
+    captions = info.get("automatic_captions") or info.get("subtitles") or {}
+    preferred = [f"{language}-orig", language]
+    preferred.extend(key for key in captions if str(key).startswith(f"{language}-"))
+    formats = next((captions.get(key) for key in preferred if captions.get(key)), None)
+    json3 = next((item for item in (formats or []) if item.get("ext") == "json3" and item.get("url")), None)
+    if not json3:
+        return []
+    try:
+        request = Request(str(json3["url"]), headers={"User-Agent": "Mozilla/5.0 KaraokeStudio/0.1"})
+        with urlopen(request, timeout=15) as response:
+            return parse_youtube_json3(json.load(response))
+    except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+        return []
 
 
 def validate_youtube_url(value: str) -> str:
@@ -128,6 +178,10 @@ def import_youtube_source(project_id: str, url: str) -> None:
                 "webpage_url": info.get("webpage_url") or url,
             },
         })
+        timing_captions = _youtube_timing_captions(info, str(project.get("language") or "fr"))
+        if timing_captions:
+            project["source_captions"] = timing_captions
+            project["timing_hint_engine"] = "youtube-captions"
         project["files"]["source"] = source.name
         write_project(project)
         process_project(project_id)
