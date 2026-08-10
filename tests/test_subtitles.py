@@ -22,6 +22,7 @@ def test_writes_srt_and_karaoke_ass(tmp_path) -> None:
     assert "00:00:01,250 --> 00:00:03,500" in srt
     assert "Bonjour le monde" in srt
     assert r"{\kf85}Bonjour" in ass
+    assert r"{\kf83}monde" in ass
     assert "Dialogue: 0,0:00:00.00,0:00:01.25,UpcomingA" in ass
     assert "Dialogue: 1,0:00:01.25,0:00:03.50,KaraokeA" in ass
     assert "Style: KaraokeA" in ass

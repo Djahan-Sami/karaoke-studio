@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .timing import estimate_final_word_duration
+
 
 CUE_LEAD_SECONDS = 2.0
 
@@ -37,6 +39,8 @@ def _karaoke_text(line: dict, start: float, end: float) -> str:
     for index, word in enumerate(words):
         word_start = max(cursor, float(word.get("start", cursor)))
         word_end = max(word_start + 0.01, float(word.get("end", word_start + 0.1)))
+        if index + 1 == len(words):
+            word_end = min(word_end, word_start + estimate_final_word_duration(words))
         gap = max(0, round((word_start - cursor) * 100))
         if gap:
             parts.append(r"{\k" + str(gap) + "}" + (r"\h" if index == 0 else " "))

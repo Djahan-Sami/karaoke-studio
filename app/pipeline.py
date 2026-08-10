@@ -11,6 +11,7 @@ from typing import Any
 
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
+from .timing import tighten_final_word_timings
 
 
 def _run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -235,6 +236,7 @@ def process_project(project_id: str) -> None:
 def refresh_subtitles(project_id: str) -> dict[str, Any]:
     project = read_project(project_id)
     folder = project_dir(project_id)
+    tighten_final_word_timings(project.get("lyrics") or [])
     srt, ass = write_subtitles(folder, project.get("lyrics", []))
     project["files"].update({"srt": srt.name, "ass": ass.name})
     write_project(project)

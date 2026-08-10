@@ -8,6 +8,8 @@ from pathlib import Path
 from statistics import mean
 from typing import Any
 
+from .timing import estimate_final_word_duration
+
 
 SAMPLE_RATE = 16_000
 
@@ -432,18 +434,18 @@ def global_force_align_lyrics(
     for index, line in enumerate(aligned):
         if not line.get("words") or line.get("timing_status") == "unreliable":
             continue
-        next_start = (
-            float(aligned[index + 1]["start"])
-            if index + 1 < len(aligned) and aligned[index + 1].get("timing_status") != "unreliable"
-            else float(line["end"]) + 0.6
-        )
         words = line["words"]
         for word_index, word in enumerate(words):
-            boundary = float(words[word_index + 1]["start"]) - 0.02 if word_index + 1 < len(words) else next_start - 0.04
+            if word_index + 1 == len(words):
+                word["end"] = round(
+                    float(word["start"]) + estimate_final_word_duration(words), 3
+                )
+                continue
+            boundary = float(words[word_index + 1]["start"]) - 0.02
             cap = float(word["start"]) + 2.5
             natural_end = min(cap, max(float(word["end"]), float(word["start"]) + 0.1))
             word["end"] = round(min(cap, max(natural_end, min(boundary, cap))), 3)
-        line["end"] = round(max(float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
+        line["end"] = round(max(float(line["end"]), float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
     scores = [float(candidate.get("score") or 0) for candidate in selected if candidate]
     return aligned, {
         "status": "aligned" if not skipped else "review",
