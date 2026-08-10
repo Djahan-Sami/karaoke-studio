@@ -3,6 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 
+CUE_LEAD_SECONDS = 2.0
+
+
 def _srt_time(seconds: float) -> str:
     milliseconds = max(0, round(seconds * 1000))
     hours, milliseconds = divmod(milliseconds, 3_600_000)
@@ -23,6 +26,28 @@ def _ass_escape(text: str) -> str:
     return text.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}")
 
 
+def _karaoke_text(line: dict, start: float, end: float) -> str:
+    words = sorted(line.get("words") or [], key=lambda word: float(word.get("start", start)))
+    if not words:
+        duration = max(1, round((end - start) * 100))
+        return r"{\kf" + str(duration) + "}" + _ass_escape(str(line.get("text", "")).strip())
+
+    parts: list[str] = []
+    cursor = start
+    for index, word in enumerate(words):
+        word_start = max(cursor, float(word.get("start", cursor)))
+        word_end = max(word_start + 0.01, float(word.get("end", word_start + 0.1)))
+        gap = max(0, round((word_start - cursor) * 100))
+        if gap:
+            parts.append(r"{\k" + str(gap) + "}" + (r"\h" if index == 0 else " "))
+        elif index:
+            parts.append(" ")
+        duration = max(1, round((word_end - word_start) * 100))
+        parts.append(r"{\kf" + str(duration) + "}" + _ass_escape(str(word.get("text", ""))))
+        cursor = word_end
+    return "".join(parts)
+
+
 def write_subtitles(folder: Path, lines: list[dict]) -> tuple[Path, Path]:
     srt_path = folder / "lyrics.srt"
     ass_path = folder / "lyrics.ass"
@@ -39,17 +64,15 @@ def write_subtitles(folder: Path, lines: list[dict]) -> tuple[Path, Path]:
             f"{index}\n{_srt_time(start)} --> {_srt_time(end)}\n{text}\n"
         )
 
-        words = line.get("words") or []
-        karaoke_parts: list[str] = []
-        if words:
-            for word in words:
-                duration = max(1, round((float(word.get("end", start)) - float(word.get("start", start))) * 100))
-                karaoke_parts.append(r"{\k" + str(duration) + "}" + _ass_escape(str(word.get("text", ""))) + " ")
-            karaoke_text = "".join(karaoke_parts).strip()
-        else:
-            karaoke_text = r"{\k" + str(max(1, round((end - start) * 100))) + "}" + _ass_escape(text)
+        slot = "A" if index % 2 else "B"
+        cue_start = max(0, start - CUE_LEAD_SECONDS)
+        if start - cue_start >= 0.05:
+            events.append(
+                f"Dialogue: 0,{_ass_time(cue_start)},{_ass_time(start)},Upcoming{slot},,0,0,0,,{_ass_escape(text)}"
+            )
+        karaoke_text = _karaoke_text(line, start, end)
         events.append(
-            f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Karaoke,,0,0,0,,{karaoke_text}"
+            f"Dialogue: 1,{_ass_time(start)},{_ass_time(end)},Karaoke{slot},,0,0,0,,{karaoke_text}"
         )
 
     srt_path.write_text("\n".join(srt_blocks), encoding="utf-8")
@@ -58,10 +81,14 @@ ScriptType: v4.00+
 PlayResX: 1280
 PlayResY: 720
 WrapStyle: 2
+Collisions: Normal
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Karaoke,Arial,52,&H00FFFFFF,&H0000D7FF,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,70,70,90,1
+Style: KaraokeA,Arial,48,&H005ED7FF,&H00FFFFFF,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,70,70,162,1
+Style: KaraokeB,Arial,48,&H005ED7FF,&H00FFFFFF,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,70,70,78,1
+Style: UpcomingA,Arial,44,&H00A89083,&H00A89083,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,70,70,162,1
+Style: UpcomingB,Arial,44,&H00A89083,&H00A89083,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,70,70,78,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

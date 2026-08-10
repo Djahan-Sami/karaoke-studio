@@ -125,8 +125,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shado
 .lyric { position: relative; z-index: 1; transition: .25s; }
 .lyric.previous, .lyric.next { color: #616b83; font-size: 17px; }
 .lyric.current { color: white; font-family: "Manrope", sans-serif; font-size: clamp(24px, 3vw, 36px); font-weight: 800; text-shadow: 0 4px 25px #000; }
-.lyric.current .word { color: #e4e7ef; transition: color .12s; }
-.lyric.current .word.sung { color: var(--yellow); }
+.lyric.current .word { color: transparent; background: linear-gradient(90deg, var(--yellow) var(--word-progress, 0%), #e4e7ef var(--word-progress, 0%)); background-clip: text; -webkit-background-clip: text; }
+.lyric.next::after { content: ""; position: absolute; left: 50%; bottom: -9px; width: min(190px, 50%); height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--cyan) var(--cue-progress, 0%), rgba(255,255,255,.12) var(--cue-progress, 0%)); opacity: 0; transform: translateX(-50%); transition: opacity .18s; }
+.lyric.next.cueing { color: #9ca8bd; }
+.lyric.next.cueing::after { opacity: 1; }
 audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .stem-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px; }
 .stem-links a { color: var(--cyan); text-decoration: none; padding: 8px 10px; border-radius: 8px; background: rgba(88,224,219,.07); font-size: 12px; }

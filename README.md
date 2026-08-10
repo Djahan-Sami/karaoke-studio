@@ -22,7 +22,7 @@ The project was designed as a practical experiment around music source separatio
 - Use Genius as an experimental fallback, then align its plain lyrics with Whisper timings.
 - Realign pasted trusted lyrics against Whisper timings when no catalog match exists.
 - Correct text and timings in a browser-based editor.
-- Preview karaoke highlighting in real time.
+- Preview and export smooth word-by-word karaoke highlighting with a two-second upcoming-line cue.
 - Export MP4 video plus SRT and ASS subtitles.
 - Run locally without uploading songs to a third-party service.
 
