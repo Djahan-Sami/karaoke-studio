@@ -8,7 +8,6 @@ from app.lyrics_online import (
     song_identity,
     suggested_lyrics_sources,
 )
-from app.forced_alignment import alignment_chunks
 
 
 def test_song_identity_uses_youtube_title_and_uploader() -> None:
@@ -60,17 +59,6 @@ Deuxième ligne"""
     assert _plain_lines(text) == ["Première ligne", "Deuxième ligne"]
 
 
-def test_alignment_chunks_expand_collapsed_timing() -> None:
-    lines = [
-        {"text": "un deux trois quatre cinq", "start": 10.0, "end": 10.5},
-        {"text": "six sept huit neuf dix", "start": 10.5, "end": 11.0},
-    ]
-    chunks = alignment_chunks(lines, 100.0)
-    assert chunks[0]["first"] == 0
-    assert chunks[0]["last"] == 2
-    assert chunks[0]["end"] - chunks[0]["start"] >= 18
-
-
 def test_supplied_text_is_saved_as_matched_lyrics() -> None:
     project = {
         "title": "Test",
@@ -89,6 +77,88 @@ def test_supplied_text_is_saved_as_matched_lyrics() -> None:
     assert improved["lyrics_match"]["status"] == "matched"
     assert improved["lyrics_match"]["provider"] == "Texte fourni"
     assert improved["lyrics_transcribed"][0]["text"] == "Bonjour le monde"
+
+
+def test_global_alignment_refuses_to_apply_missing_lines(monkeypatch) -> None:
+    original = [{
+        "text": "Transcription actuelle",
+        "start": 1.0,
+        "end": 2.0,
+        "words": [{"text": "Transcription", "start": 1.0, "end": 2.0, "score": 0.8}],
+    }]
+    project = {
+        "id": "test-project",
+        "title": "Version live",
+        "language": "fr",
+        "audio": {"duration": 20},
+        "files": {"vocals": "vocals.wav", "source": "source.wav"},
+        "lyrics": original,
+        "lyrics_transcribed": original,
+    }
+    monkeypatch.setattr(
+        "app.global_alignment.global_force_align_lyrics",
+        lambda *args: ([{
+            "text": "Paroles exactes",
+            "start": 1.0,
+            "end": 2.0,
+            "words": [],
+            "timing_status": "unreliable",
+        }], {
+            "status": "review",
+            "aligned_lines": 0,
+            "total_lines": 1,
+            "skipped_lines": [0],
+        }),
+    )
+    improved = improve_lyrics(project, "Paroles exactes")
+    assert improved["lyrics"] == original
+    assert improved["lyrics_match"]["status"] == "version_mismatch"
+    assert improved["lyrics_match"]["applied"] is False
+    assert improved["lyrics_alignment_review"]["unmatched_lines"] == ["Paroles exactes"]
+
+
+def test_global_alignment_applies_complete_result(monkeypatch) -> None:
+    original = [{
+        "text": "Texte faux",
+        "start": 1.0,
+        "end": 2.0,
+        "words": [{"text": "faux", "start": 1.0, "end": 2.0, "score": 0.8}],
+    }]
+    aligned = [{
+        "text": "Texte fiable",
+        "start": 3.0,
+        "end": 4.0,
+        "words": [
+            {"text": "Texte", "start": 3.0, "end": 3.4, "score": 0.8},
+            {"text": "fiable", "start": 3.5, "end": 4.0, "score": 0.8},
+        ],
+        "timing_status": "reliable",
+        "timing_issues": [],
+    }]
+    project = {
+        "id": "test-project",
+        "title": "Studio",
+        "language": "fr",
+        "audio": {"duration": 20},
+        "files": {"vocals": "vocals.wav", "source": "source.wav"},
+        "lyrics": original,
+        "lyrics_transcribed": original,
+    }
+    monkeypatch.setattr(
+        "app.global_alignment.global_force_align_lyrics",
+        lambda *args: (aligned, {
+            "status": "aligned",
+            "aligned_lines": 1,
+            "total_lines": 1,
+            "skipped_lines": [],
+            "acoustic_score": 0.8,
+        }),
+    )
+    improved = improve_lyrics(project, "Texte fiable")
+    assert improved["lyrics"][0]["text"] == "Texte fiable"
+    assert improved["lyrics_match"]["status"] == "matched"
+    assert improved["lyrics_match"]["applied"] is True
+    assert improved["lyrics_match"]["provider"] == "Alignement global"
 
 
 def test_fallback_sources_target_the_song() -> None:

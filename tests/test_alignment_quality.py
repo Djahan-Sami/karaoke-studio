@@ -1,0 +1,42 @@
+from app.alignment_quality import analyze_alignment_quality
+
+
+def test_quality_flags_stretched_lyrics() -> None:
+    words = [
+        {"text": f"mot{i}", "start": float(i), "end": float(i) + 0.2, "score": 0.7}
+        for i in range(9)
+    ]
+    words[-1]["end"] = 24.0
+    report = analyze_alignment_quality([{
+        "text": "une ligne beaucoup trop étirée dans le temps",
+        "start": 0.0,
+        "end": 24.0,
+        "words": words,
+    }])
+    assert report["status"] == "review"
+    assert "Paroles anormalement étirées" in report["lines"][0]["issues"]
+    assert "Un mot dépasse cinq secondes" in report["lines"][0]["issues"]
+
+
+def test_quality_rejects_overlap_and_missing_words() -> None:
+    report = analyze_alignment_quality([
+        {"text": "première", "start": 1.0, "end": 3.0, "words": []},
+        {"text": "deuxième", "start": 2.5, "end": 4.0, "words": []},
+    ])
+    assert report["status"] == "unreliable"
+    assert report["unreliable_count"] == 2
+    assert "Chevauche la ligne précédente" in report["lines"][1]["issues"]
+
+
+def test_quality_accepts_consistent_timing() -> None:
+    report = analyze_alignment_quality([{
+        "text": "bonjour le monde",
+        "start": 1.0,
+        "end": 2.5,
+        "words": [
+            {"text": "bonjour", "start": 1.0, "end": 1.5, "score": 0.8},
+            {"text": "le", "start": 1.6, "end": 1.8, "score": 0.7},
+            {"text": "monde", "start": 1.9, "end": 2.5, "score": 0.9},
+        ],
+    }])
+    assert report["status"] == "reliable"

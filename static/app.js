@@ -146,7 +146,9 @@ function renderProject() {
 
   if (project.status === 'ready' || project.status === 'rendering') {
     $('#workspace').classList.remove('hidden');
-    $('#renderButton').disabled = project.status === 'rendering';
+    const timingBlocked = ['version_mismatch', 'alignment_failed'].includes(project.lyrics_match?.status);
+    $('#renderButton').disabled = project.status === 'rendering' || timingBlocked;
+    $('#renderButton').title = timingBlocked ? 'Corrigez ou validez d’abord les paroles de cette version.' : '';
     bindMedia(project);
     renderEditor();
     updateKaraoke();
@@ -239,9 +241,7 @@ function renderEditor() {
   const lines = state.project.lyrics || [];
   const match = state.project.lyrics_match || {};
   const matchStatus = $('#lyricsMatchStatus');
-  matchStatus.textContent = match.status === 'matched'
-    ? `${match.message} Confiance ${Math.round((match.confidence || 0) * 100)} %.`
-    : (match.message || 'Combinez un texte fiable avec le timing de Whisper.');
+  matchStatus.textContent = match.message || 'Les paroles fiables fournissent le texte ; la transcription ne sert que de repère.';
   if (match.source_url) {
     const sourceLink = document.createElement('a');
     sourceLink.href = match.source_url;
@@ -255,6 +255,12 @@ function renderEditor() {
   $('#lyricsSourceLinks').innerHTML = suggestions.length
     ? `<span>Ouvrir une source puis coller le texte :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
     : '';
+  const review = state.project.lyrics_alignment_review;
+  $('#timingReviewBox').classList.toggle('hidden', !review);
+  if (review) {
+    $('#timingReviewSummary').textContent = `${review.matched_lines} ligne(s) retrouvée(s) sur ${review.total_lines}. Les lignes ci-dessous n’ont pas été forcées artificiellement dans l’audio.`;
+    $('#timingReviewLines').innerHTML = (review.unmatched_lines || []).slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('');
+  }
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
   $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
@@ -262,7 +268,7 @@ function renderEditor() {
   if (editor.dataset.version === state.project.updated_at) return;
   editor.dataset.version = state.project.updated_at;
   editor.innerHTML = lines.map((line, index) => `
-    <div class="lyric-row" data-index="${index}">
+    <div class="lyric-row ${line.timing_status === 'review' ? 'timing-review' : ''}" data-index="${index}" title="${escapeHtml((line.timing_issues || []).join(' · '))}">
       <input class="time start" type="number" min="0" step="0.1" value="${Number(line.start || 0).toFixed(1)}" aria-label="Début">
       <input class="time end" type="number" min="0" step="0.1" value="${Number(line.end || 0).toFixed(1)}" aria-label="Fin">
       <input class="text" type="text" value="${escapeHtml(line.text)}" aria-label="Paroles">
@@ -364,13 +370,19 @@ $('#cancelMatchButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.add('hidden');
   $('#pasteMatchButton').setAttribute('aria-expanded', 'false');
 });
+$('#reviewLyricsButton').addEventListener('click', () => {
+  $('#trustedLyricsInput').value = state.project.trusted_lyrics_text || '';
+  $('#pasteMatchBox').classList.remove('hidden');
+  $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
+  $('#trustedLyricsInput').focus();
+});
 $('#applyMatchButton').addEventListener('click', async () => {
   const text = $('#trustedLyricsInput').value.trim();
   if (!text) return toast('Collez d’abord les paroles exactes de cette version.');
   const button = $('#applyMatchButton');
   const idleLabel = button.textContent;
   button.disabled = true;
-  button.textContent = 'Écoute et alignement en cours…';
+  button.textContent = 'Analyse globale en cours…';
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics/match`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
@@ -448,6 +460,9 @@ function updateKaraoke() {
 }
 
 $('#renderButton').addEventListener('click', async () => {
+  if (['version_mismatch', 'alignment_failed'].includes(state.project.lyrics_match?.status)) {
+    return toast('Corrigez ou validez d’abord les paroles de cette version.');
+  }
   try {
     await saveLyrics();
     await api(`/api/projects/${state.project.id}/render?variant=${state.selectedVariant}`, { method: 'POST' });

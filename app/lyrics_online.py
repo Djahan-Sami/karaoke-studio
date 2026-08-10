@@ -439,33 +439,76 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         return project
 
     duration = float((project.get("audio") or {}).get("duration") or 0)
+    alignment_meta: dict[str, Any] | None = None
+    quality: dict[str, Any] | None = None
     if source["kind"] == "synced":
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)
     else:
-        matched, confidence = align_plain_lyrics(str(source["text"]), project.get("lyrics") or [])
-        if supplied_text is not None and matched:
-            files = project.get("files") or {}
-            vocals_name = files.get("vocals")
-            if project.get("id") and vocals_name:
-                from .forced_alignment import force_align_lyrics
-                from .store import project_dir
+        transcription = project.get("lyrics_transcribed") or project.get("lyrics") or []
+        matched, confidence = align_plain_lyrics(str(source["text"]), transcription)
+        files = project.get("files") or {}
+        if project.get("id") and files.get("vocals") and matched:
+            from .alignment_quality import analyze_alignment_quality
+            from .global_alignment import global_force_align_lyrics
+            from .store import project_dir
 
-                try:
-                    acoustic, acoustic_confidence, aligned_chunks, total_chunks = force_align_lyrics(
-                        matched,
-                        project_dir(str(project["id"])) / str(vocals_name),
-                        str(project.get("language") or "fr"),
-                        duration,
-                    )
-                except Exception:
-                    acoustic, acoustic_confidence, aligned_chunks, total_chunks = [], 0.0, 0, 0
-                if acoustic and aligned_chunks:
-                    matched = acoustic
-                    confidence = acoustic_confidence
-                    source["provider"] = "Alignement acoustique"
-                    source["attribution"] = "Paroles fournies par l’utilisateur"
-                    source["alignment_chunks"] = {"aligned": aligned_chunks, "total": total_chunks}
+            folder = project_dir(str(project["id"]))
+            audio_paths = [folder / str(files["vocals"])]
+            if files.get("source"):
+                audio_paths.append(folder / str(files["source"]))
+            try:
+                global_lines, alignment_meta = global_force_align_lyrics(
+                    matched,
+                    audio_paths,
+                    str(project.get("language") or "fr"),
+                    transcription,
+                )
+            except Exception as exc:
+                project["lyrics_match"] = {
+                    "status": "alignment_failed",
+                    "applied": False,
+                    "provider": source["provider"],
+                    "message": f"L’alignement global a échoué ({type(exc).__name__}). Les paroles actuelles sont conservées.",
+                }
+                return project
+
+            quality = analyze_alignment_quality(global_lines)
+            skipped = set((alignment_meta or {}).get("skipped_lines") or [])
+            unreliable = {
+                int(report["index"])
+                for report in quality["lines"]
+                if report["status"] == "unreliable"
+            }
+            unresolved = sorted(skipped | unreliable)
+            if unresolved:
+                project["trusted_lyrics_text"] = str(source["text"])
+                project["lyrics_alignment_review"] = {
+                    "engine": "global-ctc",
+                    "matched_lines": len(matched) - len(unresolved),
+                    "total_lines": len(matched),
+                    "unmatched_lines": [matched[index]["text"] for index in unresolved],
+                }
+                project["lyrics_match"] = {
+                    "status": "version_mismatch",
+                    "applied": False,
+                    "provider": source["provider"],
+                    "matched_lines": len(matched) - len(unresolved),
+                    "total_lines": len(matched),
+                    "message": (
+                        f"{len(unresolved)} ligne(s) ne sont pas retrouvées dans cet enregistrement. "
+                        "Le timing précédent est conservé : vérifiez que les paroles correspondent exactement à cette version."
+                    ),
+                }
+                return project
+
+            for line, report in zip(global_lines, quality["lines"], strict=True):
+                if report["status"] != "reliable":
+                    line["timing_status"] = report["status"]
+                line["timing_issues"] = sorted(set((line.get("timing_issues") or []) + report["issues"]))
+            matched = global_lines
+            confidence = float((alignment_meta or {}).get("acoustic_score") or 0)
+            source["provider"] = "Alignement global"
     if not matched or confidence < 0.18:
         project["lyrics_match"] = {
             "status": "low_confidence",
@@ -477,20 +520,24 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
 
     project.setdefault("lyrics_transcribed", project.get("lyrics") or [])
     project["lyrics"] = matched
+    project.pop("lyrics_alignment_review", None)
     if supplied_text is not None:
         project["trusted_lyrics_text"] = supplied_text
+    review_count = int((quality or {}).get("review_count") or 0)
     project["lyrics_match"] = {
-        "status": "matched",
+        "status": "review" if review_count else "matched",
+        "applied": True,
         "provider": source["provider"],
         "confidence": confidence,
         "track": source.get("track"),
         "artist": source.get("artist"),
         "attribution": source.get("attribution"),
         "source_url": source.get("source_url"),
-        "alignment_chunks": source.get("alignment_chunks"),
+        "alignment": alignment_meta,
+        "quality": quality,
         "message": (
-            "Paroles alignées directement sur la voix isolée."
-            if source["provider"] == "Alignement acoustique"
+            f"Alignement global terminé : {review_count} ligne(s) restent à vérifier."
+            if review_count
             else f"Paroles rapprochées avec {source['provider']}."
         ),
     }

@@ -183,6 +183,13 @@ def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
     except FileNotFoundError:
         raise HTTPException(404, "Projet introuvable.") from None
     project["lyrics"] = sorted(payload.lines, key=lambda line: float(line.get("start", 0)))
+    project.pop("lyrics_alignment_review", None)
+    project["lyrics_match"] = {
+        "status": "manual",
+        "applied": True,
+        "provider": "Correction manuelle",
+        "message": "Timing validé par correction manuelle.",
+    }
     write_project(project)
     project = refresh_subtitles(project_id)
     return public_project(project)
@@ -198,7 +205,7 @@ def match_online_lyrics(project_id: str) -> dict:
 
     project = improve_lyrics(project)
     write_project(project)
-    if project.get("lyrics_match", {}).get("status") == "matched":
+    if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
     return public_project(project)
 
@@ -215,7 +222,7 @@ def match_supplied_lyrics(project_id: str, payload: LyricsMatchPayload) -> dict:
 
     project = improve_lyrics(project, payload.text)
     write_project(project)
-    if project.get("lyrics_match", {}).get("status") == "matched":
+    if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
     return public_project(project)
 
@@ -228,6 +235,8 @@ def render(project_id: str, background_tasks: BackgroundTasks, variant: str = "c
         raise HTTPException(404, "Projet introuvable.") from None
     if not project.get("files", {}).get("instrumental"):
         raise HTTPException(409, "L'instrumental n'est pas encore prêt.")
+    if project.get("lyrics_match", {}).get("status") in {"version_mismatch", "alignment_failed"}:
+        raise HTTPException(409, "Corrigez ou validez les paroles de cette version avant l’export.")
     if variant == "fidelity" and not project.get("files", {}).get("instrumental_fidelity"):
         raise HTTPException(409, "La version fidèle n'est pas encore prête.")
     background_tasks.add_task(render_project, project_id, variant)

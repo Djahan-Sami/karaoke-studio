@@ -1,0 +1,390 @@
+from __future__ import annotations
+
+import os
+import re
+import unicodedata
+from difflib import SequenceMatcher
+from pathlib import Path
+from statistics import mean
+from typing import Any
+
+
+SAMPLE_RATE = 16_000
+
+
+def _display_words(text: str) -> list[str]:
+    return re.findall(r"[^\s]+", text.strip())
+
+
+def _normalize_text(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join(
+        "".join(character for character in word if character.isalnum())
+        for word in decomposed.split()
+        if any(character.isalnum() for character in word)
+    )
+
+
+def _encode_line(text: str, dictionary: dict[str, int], wildcard_id: int) -> tuple[list[int], list[int], list[str]]:
+    words = _display_words(text)
+    token_ids: list[int] = []
+    token_words: list[int] = []
+    for word_index, word in enumerate(words):
+        for character in word.casefold():
+            if character in dictionary:
+                token_ids.append(dictionary[character])
+                token_words.append(word_index)
+            elif character.isalnum():
+                token_ids.append(wildcard_id)
+                token_words.append(word_index)
+        if word_index + 1 < len(words) and "|" in dictionary:
+            token_ids.append(dictionary["|"])
+            token_words.append(-1)
+    return token_ids, token_words, words
+
+
+def _extract_emissions(model: Any, model_type: str, audio: Any, device: str) -> tuple[Any, Any]:
+    import torch
+
+    if len(audio.shape) == 1:
+        audio = audio.unsqueeze(0)
+    total_samples = audio.shape[-1]
+    chunk_samples = 24 * SAMPLE_RATE
+    overlap_samples = 2 * SAMPLE_RATE
+    stride = chunk_samples - overlap_samples
+    emission_parts = []
+    time_parts = []
+
+    for start_sample in range(0, total_samples, stride):
+        end_sample = min(total_samples, start_sample + chunk_samples)
+        waveform = audio[:, start_sample:end_sample].to(device)
+        with torch.inference_mode():
+            if model_type == "torchaudio":
+                logits, _ = model(waveform)
+            elif model_type == "huggingface":
+                logits = model(waveform).logits
+            else:
+                raise ValueError(f"Unsupported alignment model: {model_type}")
+            emissions = torch.log_softmax(logits[0], dim=-1).cpu()
+
+        start_time = start_sample / SAMPLE_RATE
+        end_time = end_sample / SAMPLE_RATE
+        frame_duration = (end_time - start_time) / max(1, emissions.shape[0])
+        times = start_time + (torch.arange(emissions.shape[0]) + 0.5) * frame_duration
+        trim_left = overlap_samples / SAMPLE_RATE / 2 if start_sample else 0.0
+        trim_right = overlap_samples / SAMPLE_RATE / 2 if end_sample < total_samples else 0.0
+        keep = (times >= start_time + trim_left) & (times < end_time - trim_right)
+        emission_parts.append(emissions[keep])
+        time_parts.append(times[keep])
+        if end_sample >= total_samples:
+            break
+
+    return torch.cat(emission_parts), torch.cat(time_parts)
+
+
+def _candidate_from_endpoint(
+    endpoint: int,
+    backtrack: Any,
+    emissions: Any,
+    times: Any,
+    tokens: list[int],
+    token_words: list[int],
+    words: list[str],
+) -> dict[str, Any] | None:
+    import torch
+
+    token_index = len(tokens)
+    time_index = endpoint + 1
+    path: list[tuple[int, int, bool]] = []
+    while token_index > 0 and time_index > 0:
+        changed = bool(backtrack[time_index, token_index])
+        path.append((token_index - 1, time_index - 1, changed))
+        if changed:
+            token_index -= 1
+        time_index -= 1
+    if token_index:
+        return None
+    path.reverse()
+
+    word_frames: list[list[int]] = [[] for _ in words]
+    transition_scores: list[float] = []
+    for path_token, frame, changed in path:
+        word_index = token_words[path_token]
+        if word_index >= 0 and changed:
+            word_frames[word_index].append(frame)
+        if changed:
+            transition_scores.append(float(torch.exp(emissions[frame, tokens[path_token]])))
+    if any(not frames for frames in word_frames):
+        return None
+
+    typical_frame = float((times[-1] - times[0]) / max(1, len(times) - 1))
+    aligned_words = []
+    for word, frames in zip(words, word_frames, strict=True):
+        aligned_words.append({
+            "text": word,
+            "start": round(float(times[frames[0]] - typical_frame / 2), 3),
+            "end": round(float(times[frames[-1]] + typical_frame / 2), 3),
+        })
+    return {
+        "start": aligned_words[0]["start"],
+        "end": aligned_words[-1]["end"],
+        "score": mean(transition_scores) if transition_scores else 0.0,
+        "words": aligned_words,
+    }
+
+
+def line_candidates(
+    text: str,
+    emissions: Any,
+    times: Any,
+    dictionary: dict[str, int],
+    blank_id: int,
+    *,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    import torch
+    import torch.nn.functional as functional
+
+    non_blank = torch.ones(emissions.shape[1], dtype=torch.bool)
+    non_blank[blank_id] = False
+    wildcard = emissions[:, non_blank].max(dim=1).values.unsqueeze(1)
+    searchable = torch.cat([emissions, wildcard], dim=1)
+    tokens, token_words, words = _encode_line(text, dictionary, emissions.shape[1])
+    if not tokens or not words:
+        return []
+
+    token_tensor = torch.tensor(tokens, dtype=torch.long)
+    frame_count = searchable.shape[0]
+    token_count = len(tokens)
+    previous = torch.full((token_count + 1,), -torch.inf)
+    previous[0] = 0.0
+    backtrack = torch.zeros((frame_count + 1, token_count + 1), dtype=torch.bool)
+    endpoint_scores = torch.full((frame_count,), -torch.inf)
+
+    for frame in range(frame_count):
+        stayed = previous[1:] + searchable[frame, blank_id]
+        changed = previous[:-1] + searchable[frame, token_tensor]
+        current = torch.empty_like(previous)
+        current[0] = 0.0
+        current[1:] = torch.maximum(stayed, changed)
+        backtrack[frame + 1, 1:] = changed > stayed
+        endpoint_scores[frame] = current[-1]
+        previous = current
+
+    finite = torch.isfinite(endpoint_scores)
+    if not finite.any():
+        return []
+    safe_scores = endpoint_scores.clone()
+    safe_scores[~finite] = -torch.inf
+    frames_per_second = max(1, round(len(times) / max(0.1, float(times[-1] - times[0]))))
+    peak_window = frames_per_second * 2 + 1
+    pooled = functional.max_pool1d(
+        safe_scores.view(1, 1, -1), peak_window, stride=1, padding=peak_window // 2
+    ).flatten()
+    peak_indexes = torch.where((safe_scores == pooled) & finite)[0]
+    ranked = peak_indexes[torch.argsort(safe_scores[peak_indexes], descending=True)]
+
+    candidates: list[dict[str, Any]] = []
+    for endpoint in ranked.tolist():
+        candidate = _candidate_from_endpoint(
+            endpoint, backtrack, searchable, times, tokens, token_words, words
+        )
+        if candidate is None:
+            continue
+        if any(abs(candidate["start"] - existing["start"]) < 2.0 for existing in candidates):
+            continue
+        candidate["text"] = text
+        candidates.append(candidate)
+        if len(candidates) >= limit:
+            break
+    return sorted(candidates, key=lambda candidate: candidate["start"])
+
+
+def select_monotonic_candidates(
+    candidates_by_line: list[list[dict[str, Any]]],
+    coarse_lines: list[dict[str, Any]] | None = None,
+    *,
+    beam_size: int = 250,
+) -> list[dict[str, Any] | None]:
+    """Choose a song-wide sequence while allowing genuinely absent lines."""
+    beam: list[tuple[float, float, list[dict[str, Any] | None]]] = [(0.0, -1.0, [])]
+    coarse_lines = coarse_lines or []
+    for line_index, candidates in enumerate(candidates_by_line):
+        expanded: list[tuple[float, float, list[dict[str, Any] | None]]] = []
+        for total, previous_start, choices in beam:
+            expanded.append((total - 0.03, previous_start, choices + [None]))
+            for candidate in candidates:
+                if float(candidate["start"]) < previous_start + 0.12:
+                    continue
+                score = float(candidate.get("score") or 0) - 0.32
+                if line_index < len(coarse_lines):
+                    coarse_start = float(coarse_lines[line_index].get("start") or 0)
+                    score -= min(0.35, abs(float(candidate["start"]) - coarse_start) / 80)
+                expanded.append((total + score, float(candidate["start"]), choices + [candidate]))
+
+        expanded.sort(key=lambda state: state[0], reverse=True)
+        deduplicated: dict[tuple[int, int], tuple[float, float, list[dict[str, Any] | None]]] = {}
+        for state in expanded:
+            key = (round(state[1] * 2), sum(choice is None for choice in state[2]))
+            if key not in deduplicated:
+                deduplicated[key] = state
+            if len(deduplicated) >= beam_size:
+                break
+        beam = list(deduplicated.values())
+    return max(beam, key=lambda state: state[0])[2] if beam else [None] * len(candidates_by_line)
+
+
+def add_transcription_hints(
+    candidates_by_line: list[list[dict[str, Any]]],
+    lines: list[dict[str, Any]],
+    transcription: list[dict[str, Any]],
+) -> None:
+    """Use ASR words as weak timing evidence, never as displayed lyrics."""
+    heard_words = [
+        {
+            "text": str(word.get("text") or word.get("word") or ""),
+            "start": float(word.get("start") or segment.get("start") or 0),
+            "end": float(word.get("end") or segment.get("end") or 0),
+        }
+        for segment in transcription
+        for word in (segment.get("words") or [])
+    ]
+    for line, candidates in zip(lines, candidates_by_line, strict=True):
+        expected = _normalize_text(str(line.get("text") or ""))
+        for candidate in candidates:
+            start = float(candidate["start"]) - 0.8
+            end = float(candidate["end"]) + 0.8
+            heard = _normalize_text(" ".join(
+                word["text"] for word in heard_words
+                if word["end"] >= start and word["start"] <= end
+            ))
+            similarity = SequenceMatcher(None, expected, heard, autojunk=False).ratio() if heard else 0.0
+            acoustic = float(candidate.get("score") or 0)
+            candidate["acoustic_score"] = round(acoustic, 3)
+            candidate["transcription_hint"] = round(similarity, 3)
+            candidate["score"] = round(acoustic * 0.72 + similarity * 0.28, 3)
+
+
+def _merge_audio_candidates(
+    primary: list[dict[str, Any]], secondary: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    merged: list[dict[str, Any]] = []
+    used_secondary: set[int] = set()
+    for candidate in primary:
+        matches = [
+            (index, other)
+            for index, other in enumerate(secondary)
+            if index not in used_secondary and abs(float(candidate["start"]) - float(other["start"])) <= 0.6
+        ]
+        if matches:
+            index, other = min(matches, key=lambda item: abs(float(candidate["start"]) - float(item[1]["start"])))
+            used_secondary.add(index)
+            chosen = candidate if candidate["score"] >= other["score"] else other
+            combined = dict(chosen)
+            combined["score"] = min(1.0, mean([float(candidate["score"]), float(other["score"])]) + 0.12)
+            combined["agreement"] = round(abs(float(candidate["start"]) - float(other["start"])), 3)
+            merged.append(combined)
+        else:
+            single = dict(candidate)
+            single["score"] = float(single["score"]) * 0.82
+            single["agreement"] = None
+            merged.append(single)
+    for index, candidate in enumerate(secondary):
+        if index not in used_secondary:
+            single = dict(candidate)
+            single["score"] = float(single["score"]) * 0.82
+            single["agreement"] = None
+            merged.append(single)
+    return sorted(merged, key=lambda candidate: candidate["start"])
+
+
+def global_force_align_lyrics(
+    lines: list[dict[str, Any]],
+    audio_paths: list[Path],
+    language: str,
+    transcription: list[dict[str, Any]] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    if not lines or not audio_paths:
+        return [], {"status": "unavailable"}
+
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    import torch
+    import whisperx
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model, metadata = whisperx.load_align_model(language_code=language, device=device)
+    dictionary = metadata["dictionary"]
+    blank_id = next((value for key, value in dictionary.items() if key in {"[pad]", "<pad>", "-"}), 0)
+    all_candidates: list[list[list[dict[str, Any]]]] = []
+
+    for audio_path in audio_paths:
+        if not audio_path.exists():
+            continue
+        audio = torch.from_numpy(whisperx.load_audio(str(audio_path)))
+        emissions, times = _extract_emissions(model, metadata["type"], audio, device)
+        all_candidates.append([
+            line_candidates(str(line.get("text") or ""), emissions, times, dictionary, blank_id)
+            for line in lines
+        ])
+
+    if not all_candidates:
+        return [], {"status": "unavailable"}
+    candidates_by_line = all_candidates[0]
+    for audio_candidates in all_candidates[1:]:
+        candidates_by_line = [
+            _merge_audio_candidates(primary, secondary)
+            for primary, secondary in zip(candidates_by_line, audio_candidates, strict=True)
+        ]
+    if transcription:
+        add_transcription_hints(candidates_by_line, lines, transcription)
+    selected = select_monotonic_candidates(candidates_by_line, lines)
+
+    aligned: list[dict[str, Any]] = []
+    skipped: list[int] = []
+    for index, (source, candidate) in enumerate(zip(lines, selected, strict=True)):
+        if candidate is None:
+            skipped.append(index)
+            fallback = dict(source)
+            fallback["timing_status"] = "unreliable"
+            fallback["timing_issues"] = ["Ligne non retrouvée dans l’audio"]
+            aligned.append(fallback)
+            continue
+        word_score = round(float(candidate.get("score") or 0), 3)
+        words = [dict(word, score=word_score) for word in candidate["words"]]
+        aligned.append({
+            "text": str(source.get("text") or "").strip(),
+            "start": round(float(candidate["start"]), 3),
+            "end": round(float(candidate["end"]), 3),
+            "words": words,
+            "timing_status": "reliable" if candidate.get("agreement") is not None and word_score >= 0.35 else "review",
+            "timing_issues": [] if candidate.get("agreement") is not None else ["Une seule piste audio confirme ce passage"],
+        })
+
+    # CTC blank frames are useful for locating phoneme attacks but must not be
+    # interpreted as sung-word duration. Extend each word only toward the next
+    # onset, with a cap for actual instrumental gaps.
+    for index, line in enumerate(aligned):
+        if not line.get("words") or line.get("timing_status") == "unreliable":
+            continue
+        next_start = (
+            float(aligned[index + 1]["start"])
+            if index + 1 < len(aligned) and aligned[index + 1].get("timing_status") != "unreliable"
+            else float(line["end"]) + 0.6
+        )
+        words = line["words"]
+        for word_index, word in enumerate(words):
+            boundary = float(words[word_index + 1]["start"]) - 0.02 if word_index + 1 < len(words) else next_start - 0.04
+            natural_end = max(float(word["end"]), float(word["start"]) + 0.1)
+            word["end"] = round(max(natural_end, min(boundary, float(word["start"]) + 4.0)), 3)
+        line["end"] = round(max(float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
+    scores = [float(candidate.get("score") or 0) for candidate in selected if candidate]
+    return aligned, {
+        "status": "aligned" if not skipped else "review",
+        "engine": "global-ctc",
+        "audio_views": len(all_candidates),
+        "aligned_lines": len(lines) - len(skipped),
+        "total_lines": len(lines),
+        "skipped_lines": skipped,
+        "acoustic_score": round(mean(scores), 3) if scores else 0.0,
+    }

@@ -140,6 +140,12 @@
             <span><strong>Version live, remix ou reprise ?</strong><small>Collez les paroles exactes de cet enregistrement et adaptez leur synchronisation.</small></span>
             <span class="remix-callout-action">Adapter les paroles →</span>
           </button>
+          <div id="timingReviewBox" class="timing-review-box hidden">
+            <strong>Ces paroles ne semblent pas correspondre entièrement à l’enregistrement.</strong>
+            <p id="timingReviewSummary"></p>
+            <ul id="timingReviewLines"></ul>
+            <button id="reviewLyricsButton" class="secondary-button">Corriger les paroles de cette version</button>
+          </div>
           <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
           <div id="lyricsSettingsBox" class="lyrics-settings-box hidden">
             <label>Clé API Musixmatch
@@ -155,7 +161,7 @@
             <div class="paste-match-intro">
               <strong>Adapter les paroles à cette version</strong>
               <p>Conçu pour les remix, versions live, reprises et montages différents de l’original. Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
-              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent dans cette version. L’alignement acoustique peut prendre environ une minute.</small>
+              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent dans cette version. L’analyse globale du mix et de la voix peut prendre deux à trois minutes.</small>
             </div>
             <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
             <div class="paste-match-actions">

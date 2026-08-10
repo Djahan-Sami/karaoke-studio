@@ -1,8 +1,10 @@
 from pathlib import Path
 
+import pytest
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
-from app.main import app
+from app.main import app, render
 from app.url_import import validate_youtube_url
 
 
@@ -47,3 +49,14 @@ def test_youtube_url_validation() -> None:
     assert validate_youtube_url("https://www.youtube.com/watch?v=example") == (
         "https://www.youtube.com/watch?v=example"
     )
+
+
+def test_render_is_blocked_when_lyrics_do_not_match_version(monkeypatch) -> None:
+    monkeypatch.setattr("app.main.read_project", lambda _project_id: {
+        "id": "live",
+        "files": {"instrumental": "instrumental.wav"},
+        "lyrics_match": {"status": "version_mismatch"},
+    })
+    with pytest.raises(HTTPException) as error:
+        render("live", BackgroundTasks())
+    assert error.value.status_code == 409

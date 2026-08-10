@@ -17,10 +17,11 @@ The project was designed as a practical experiment around music source separatio
 - Compare two accompaniment strategies:
   - **Maximum removal** for quieter residual vocals.
   - **Musical fidelity** for better preservation of ambiguous instruments.
-- Transcribe and align lyrics word by word with WhisperX.
+- Use WhisperX transcription as a timing hint and as a text fallback only.
 - Correct Whisper text with synchronized lyrics from LRCLIB or an optional Musixmatch account.
-- Use Genius as an experimental fallback, then align its plain lyrics with Whisper timings.
-- Adapt pasted lyrics to live versions, remixes, covers, and alternate edits by matching them against the recording's Whisper timings.
+- Use Genius as an experimental source of trusted plain lyrics.
+- Align trusted lyrics globally against both the isolated vocals and original mix.
+- Refuse mismatched live/remix lyrics instead of forcing absent lines into the audio.
 - Correct text and timings in a browser-based editor.
 - Preview and export smooth word-by-word karaoke highlighting with a two-second upcoming-line cue.
 - Export MP4 video plus SRT and ASS subtitles.
@@ -35,8 +36,11 @@ flowchart LR
     A[Audio file] --> B
     B --> C[Accompaniment]
     B --> D[Isolated vocals]
-    D --> E[WhisperX transcription]
-    E --> F[Word-level alignment]
+    D --> E[WhisperX timing hints]
+    A --> F[Global acoustic alignment]
+    D --> F
+    E --> F
+    L[Trusted online or pasted lyrics] --> F
     C --> G[Karaoke editor]
     F --> G
     G --> H[FFmpeg export]
@@ -110,7 +114,9 @@ The fine-tuned mode is considerably slower on CPU. Results depend on the product
 
 ```text
 app/
-  lyrics_online.py Online lyric lookup, extraction, and timing alignment
+  lyrics_online.py Online lyric lookup and trusted-text workflow
+  global_alignment.py Song-wide acoustic candidate alignment
+  alignment_quality.py Timing anomaly detection and export guardrails
   main.py          HTTP API and local web server
   pipeline.py      separation, transcription, and video rendering
   store.py         local project persistence
