@@ -12,6 +12,7 @@ from typing import Any
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
 from .timing import tighten_final_word_timings
+from .lyrics_cleaning import is_known_transcription_hallucination
 
 
 def _run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -146,7 +147,7 @@ def _transcribe(vocals: Path, language: str | None) -> list[dict[str, Any]]:
             if str(word.get("word", "")).strip()
         ]
         text = str(segment.get("text", "")).strip()
-        if text:
+        if text and not is_known_transcription_hallucination(text):
             lines.append({
                 "text": text,
                 "start": round(float(segment.get("start", 0)), 3),

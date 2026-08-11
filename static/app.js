@@ -250,16 +250,16 @@ function renderEditor() {
     sourceLink.textContent = 'Voir la source ↗';
     matchStatus.append(' ', sourceLink);
   }
-  const suggestions = match.suggested_sources || [];
+  const suggestions = state.project.lyrics_sources || match.suggested_sources || [];
   $('#lyricsSourceLinks').classList.toggle('hidden', suggestions.length === 0);
   $('#lyricsSourceLinks').innerHTML = suggestions.length
-    ? `<span>Ouvrir une source puis coller le texte :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
+    ? `<span>Vérifier les paroles :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
     : '';
   const review = state.project.lyrics_alignment_review;
   const timingUnverified = ['version_mismatch', 'alignment_failed'].includes(match.status);
   $('#timingReviewBox').classList.toggle('hidden', !review);
   if (review) {
-    $('#timingReviewSummary').textContent = `${review.matched_lines} ligne(s) retrouvée(s) sur ${review.total_lines}. Les lignes ci-dessous n’ont pas été forcées artificiellement dans l’audio.`;
+    $('#timingReviewSummary').textContent = `${review.matched_lines} ligne(s) synchronisée(s) précisément sur ${review.total_lines}. Les autres utilisent bien le texte trouvé ou collé, avec un timing de secours à vérifier.`;
     const unmatched = review.unmatched_lines || [];
     const remaining = Math.max(0, unmatched.length - 8);
     $('#timingReviewLines').innerHTML = unmatched.slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('')
@@ -267,12 +267,13 @@ function renderEditor() {
   }
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
-  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${timingUnverified ? ' · non vérifié' : ''}`;
+  const reviewCount = Number(review?.unmatched_lines?.length || match.quality?.unreliable_count || match.quality?.review_count || 0);
+  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${timingUnverified ? ' · non vérifié' : (reviewCount ? ` · ${reviewCount} à vérifier` : '')}`;
   const editor = $('#lyricsEditor');
   if (editor.dataset.version === state.project.updated_at) return;
   editor.dataset.version = state.project.updated_at;
   editor.innerHTML = lines.map((line, index) => `
-    <div class="lyric-row ${timingUnverified ? 'timing-unverified' : (line.timing_status === 'review' ? 'timing-review' : '')}" data-index="${index}" title="${timingUnverified ? 'Timing non vérifié pour cette version' : escapeHtml((line.timing_issues || []).join(' · '))}">
+    <div class="lyric-row ${timingUnverified ? 'timing-unverified' : (line.timing_status === 'unreliable' ? 'timing-unreliable' : (line.timing_status === 'review' ? 'timing-review' : ''))}" data-index="${index}" title="${timingUnverified ? 'Timing non vérifié pour cette version' : escapeHtml((line.timing_issues || []).join(' · '))}">
       <input class="time start" type="number" min="0" step="0.1" value="${Number(line.start || 0).toFixed(1)}" aria-label="Début">
       <input class="time end" type="number" min="0" step="0.1" value="${Number(line.end || 0).toFixed(1)}" aria-label="Fin">
       <input class="text" type="text" value="${escapeHtml(line.text)}" aria-label="Paroles">
@@ -329,50 +330,53 @@ async function saveLyrics(lines = readEditor(), validateTiming = false, updateIn
 }
 
 $('#saveLyricsButton').addEventListener('click', () => saveLyrics());
+let alignmentClock = null;
+function startAlignmentProgress(title, button) {
+  const startedAt = Date.now();
+  const progress = $('#alignmentProgress');
+  const update = () => {
+    const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+    const label = formatTime(elapsed);
+    $('#alignmentProgressTitle').textContent = title;
+    $('#alignmentProgressTime').textContent = `${label} écoulée · durée habituelle : 2 à 4 min`;
+    button.textContent = `Synchronisation… ${label}`;
+  };
+  progress.classList.remove('hidden');
+  update();
+  alignmentClock = setInterval(update, 1000);
+  return startedAt;
+}
+
+function stopAlignmentProgress() {
+  clearInterval(alignmentClock);
+  alignmentClock = null;
+  $('#alignmentProgress').classList.add('hidden');
+}
+
 $('#onlineLyricsButton').addEventListener('click', async () => {
   const button = $('#onlineLyricsButton');
+  const idleLabel = button.textContent;
   button.disabled = true;
-  button.textContent = 'Recherche…';
+  const startedAt = startAlignmentProgress('Recherche des paroles et synchronisation', button);
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics/online`, { method: 'POST' });
     $('#lyricsEditor').dataset.version = '';
     renderProject();
     const match = state.project.lyrics_match || {};
-    toast(match.message || 'Recherche terminée.');
+    const elapsed = formatTime(Math.floor((Date.now() - startedAt) / 1000));
+    toast(`${match.message || 'Recherche terminée.'} (${elapsed})`);
   } catch (error) { toast(error.message); }
-  finally { button.disabled = false; button.textContent = 'Chercher en ligne'; }
+  finally {
+    stopAlignmentProgress();
+    button.disabled = false;
+    button.textContent = idleLabel;
+  }
 });
 
 $('#pasteMatchButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.remove('hidden');
   $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
   $('#trustedLyricsInput').focus();
-});
-$('#lyricsSettingsButton').addEventListener('click', async () => {
-  $('#lyricsSettingsBox').classList.remove('hidden');
-  $('#musixmatchKeyInput').value = '';
-  try {
-    const settings = await api('/api/lyrics/settings');
-    $('#musixmatchSettingsStatus').textContent = settings.musixmatch_configured
-      ? `Musixmatch est configuré (${settings.musixmatch_key_hint}). Collez une nouvelle clé pour la remplacer.`
-      : 'Musixmatch n’est pas encore configuré. La clé restera dans votre profil Windows local.';
-  } catch (error) { toast(error.message); }
-});
-$('#cancelLyricsSettingsButton').addEventListener('click', () => $('#lyricsSettingsBox').classList.add('hidden'));
-$('#saveLyricsSettingsButton').addEventListener('click', async () => {
-  const key = $('#musixmatchKeyInput').value.trim();
-  if (!key) return toast('Collez une clé Musixmatch.');
-  const button = $('#saveLyricsSettingsButton');
-  button.disabled = true;
-  try {
-    const settings = await api('/api/lyrics/settings', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ musixmatch_api_key: key }),
-    });
-    $('#lyricsSettingsBox').classList.add('hidden');
-    toast(`Musixmatch configuré (${settings.musixmatch_key_hint}).`);
-  } catch (error) { toast(error.message); }
-  finally { button.disabled = false; }
 });
 $('#cancelMatchButton').addEventListener('click', () => {
   $('#pasteMatchBox').classList.add('hidden');
@@ -384,21 +388,13 @@ $('#reviewLyricsButton').addEventListener('click', () => {
   $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
   $('#trustedLyricsInput').focus();
 });
-$('#validateTimingButton').addEventListener('click', async () => {
-  const button = $('#validateTimingButton');
-  button.disabled = true;
-  try {
-    await saveLyrics(readEditor(), true);
-    toast('Timing validé manuellement. L’export est maintenant disponible.');
-  } finally { button.disabled = false; }
-});
 $('#applyMatchButton').addEventListener('click', async () => {
   const text = $('#trustedLyricsInput').value.trim();
   if (!text) return toast('Collez d’abord les paroles exactes de cette version.');
   const button = $('#applyMatchButton');
   const idleLabel = button.textContent;
   button.disabled = true;
-  button.textContent = 'Analyse globale en cours…';
+  const startedAt = startAlignmentProgress('Synchronisation avec cette version de l’audio', button);
   try {
     state.project = await api(`/api/projects/${state.project.id}/lyrics/match`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
@@ -407,9 +403,11 @@ $('#applyMatchButton').addEventListener('click', async () => {
     $('#pasteMatchBox').classList.add('hidden');
     $('#pasteMatchButton').setAttribute('aria-expanded', 'false');
     renderProject();
-    toast(state.project.lyrics_match?.message || 'Paroles réalignées.');
+    const elapsed = formatTime(Math.floor((Date.now() - startedAt) / 1000));
+    toast(`${state.project.lyrics_match?.message || 'Paroles synchronisées.'} (${elapsed})`);
   } catch (error) { toast(error.message); }
   finally {
+    stopAlignmentProgress();
     button.disabled = false;
     button.textContent = idleLabel;
   }

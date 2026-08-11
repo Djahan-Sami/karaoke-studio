@@ -18,10 +18,10 @@ The project was designed as a practical experiment around music source separatio
   - **Maximum removal** for quieter residual vocals.
   - **Musical fidelity** for better preservation of ambiguous instruments.
 - Use WhisperX transcription as a timing hint and as a text fallback only.
-- Correct Whisper text with synchronized lyrics from LRCLIB or an optional Musixmatch account.
-- Use Genius as an experimental source of trusted plain lyrics.
+- Prefer synchronized lyrics from LRCLIB when available, without an API key.
+- Use Genius and Paroles.net as experimental sources of trusted plain lyrics.
 - Align trusted lyrics globally against both the isolated vocals and original mix.
-- Refuse mismatched live/remix lyrics instead of forcing absent lines into the audio.
+- Apply reliable live/remix timings while clearly flagging uncertain lines for review.
 - Correct text and timings in a browser-based editor.
 - Preview and export smooth word-by-word karaoke highlighting with a two-second upcoming-line cue.
 - Export MP4 video plus SRT and ASS subtitles.
@@ -137,11 +137,8 @@ Environment variables are optional:
 | Variable | Purpose | Default |
 |---|---|---|
 | `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
-| `MUSIXMATCH_API_KEY` | Optional Musixmatch key for a larger licensed lyrics catalog | unset |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
 | `KARAOKE_OUTPUTS_DIR` | Export directory | `outputs` |
-
-The Musixmatch key can also be entered directly from the lyrics editor. It is stored under `%LOCALAPPDATA%\KaraokeStudio\settings.json`, outside the repository and OneDrive project folder, and is never returned by the API.
 
 ## Tests
 
@@ -160,13 +157,13 @@ Karaoke Studio processes files locally. The repository ignores imported songs, s
 
 You are responsible for having the rights required to process, publish, or distribute any music and lyrics used with the application. No copyrighted song is included in this repository.
 
-The optional Genius fallback reads the public page selected from Genius search. It is experimental, may stop working when the website changes, and remains subject to the provider's terms. Retrieved lyrics stay in the user's local project data and are never committed to Git.
+The optional Genius and Paroles.net fallbacks read public lyric pages selected from title and artist searches. They are experimental, may stop working when those websites change, and remain subject to the providers' terms. Retrieved lyrics stay in the user's local project data and are never committed to Git.
 
 ## Current limitations
 
 - Source separation is probabilistic and cannot preserve every instrument perfectly.
 - Sung-word recognition is less reliable than ordinary speech recognition.
-- The experimental Genius page extractor depends on third-party HTML and is not a licensed lyrics API.
+- The experimental Genius and Paroles.net extractors depend on third-party HTML and are not licensed lyrics APIs.
 - CPU processing can take several minutes per song.
 - The local job runner is intended for one user and is not yet a production queue.
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -129,46 +129,37 @@
           <div class="panel-heading"><span>Paroles & synchronisation</span><small id="lineCount">0 ligne</small></div>
           <div class="lyrics-match-tools">
             <div>
-              <strong>Corriger les paroles</strong>
-              <small id="lyricsMatchStatus">Combinez un texte fiable avec le timing de Whisper.</small>
+              <strong>Trouver et synchroniser les paroles</strong>
+              <small id="lyricsMatchStatus">LRCLIB est prioritaire, puis Genius et Paroles.net.</small>
             </div>
-            <button id="onlineLyricsButton" class="mini-button">Chercher en ligne</button>
-            <button id="lyricsSettingsButton" class="mini-button">Musixmatch</button>
+            <button id="onlineLyricsButton" class="mini-button">Trouver et synchroniser</button>
           </div>
+          <div id="alignmentProgress" class="alignment-progress hidden" role="status" aria-live="polite">
+            <span class="alignment-spinner" aria-hidden="true"></span>
+            <div><strong id="alignmentProgressTitle">Synchronisation en cours</strong><small id="alignmentProgressTime">00:00 écoulée</small></div>
+          </div>
+          <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
           <button id="pasteMatchButton" class="remix-callout" aria-controls="pasteMatchBox" aria-expanded="false">
             <span class="remix-callout-icon" aria-hidden="true">↻</span>
-            <span><strong>Version live, remix ou reprise ?</strong><small>Collez les paroles exactes de cet enregistrement et adaptez leur synchronisation.</small></span>
-            <span class="remix-callout-action">Adapter les paroles →</span>
+            <span><strong>Les paroles trouvées ne sont pas les bonnes ?</strong><small>Collez le texte exact de cette version, puis l’application le synchronisera avec l’audio.</small></span>
+            <span class="remix-callout-action">Coller les paroles →</span>
           </button>
           <div id="timingReviewBox" class="timing-review-box hidden">
             <strong>Ces paroles ne semblent pas correspondre entièrement à l’enregistrement.</strong>
             <p id="timingReviewSummary"></p>
             <ul id="timingReviewLines"></ul>
-            <button id="reviewLyricsButton" class="secondary-button">Corriger les paroles de cette version</button>
-            <small class="manual-validation-note">À utiliser uniquement après avoir écouté et vérifié toute la chanson.</small>
-            <button id="validateTimingButton" class="ghost-button">Valider manuellement tout le timing</button>
-          </div>
-          <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
-          <div id="lyricsSettingsBox" class="lyrics-settings-box hidden">
-            <label>Clé API Musixmatch
-              <input id="musixmatchKeyInput" type="password" autocomplete="off" placeholder="Collez votre clé API">
-            </label>
-            <small id="musixmatchSettingsStatus">La clé est conservée uniquement dans votre profil Windows local.</small>
-            <div>
-              <button id="cancelLyricsSettingsButton" class="ghost-button">Annuler</button>
-              <button id="saveLyricsSettingsButton" class="secondary-button">Enregistrer</button>
-            </div>
+            <button id="reviewLyricsButton" class="secondary-button">Corriger les lignes signalées</button>
           </div>
           <div id="pasteMatchBox" class="paste-match-box hidden">
             <div class="paste-match-intro">
               <strong>Adapter les paroles à cette version</strong>
               <p>Conçu pour les remix, versions live, reprises et montages différents de l’original. Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
-              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent dans cette version. L’analyse globale du mix et de la voix peut prendre deux à trois minutes.</small>
+              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent. Le temps écoulé sera affiché pendant la synchronisation.</small>
             </div>
             <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
             <div class="paste-match-actions">
               <button id="cancelMatchButton" class="ghost-button">Annuler</button>
-              <button id="applyMatchButton" class="secondary-button">Aligner cette version</button>
+              <button id="applyMatchButton" class="secondary-button">Utiliser et synchroniser</button>
             </div>
           </div>
           <div id="emptyLyrics" class="empty-lyrics">
@@ -189,6 +180,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=11" defer></script>
+  <script src="/static/app.js?v=12" defer></script>
 </body>
 </html>

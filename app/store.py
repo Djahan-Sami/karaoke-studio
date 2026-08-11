@@ -51,6 +51,9 @@ def write_project(project: dict[str, Any]) -> None:
 
 def public_project(project: dict[str, Any]) -> dict[str, Any]:
     result = dict(project)
+    from .lyrics_online import suggested_lyrics_sources
+
+    result["lyrics_sources"] = suggested_lyrics_sources(project)
     result["media"] = {
         key: f"/media/{project['id']}/{value}"
         for key, value in project.get("files", {}).items()

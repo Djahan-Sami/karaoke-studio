@@ -11,7 +11,6 @@ from pydantic import BaseModel, Field
 
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import OUTPUTS_DIR, PROJECTS_DIR, ROOT, now_iso, project_dir, public_project, read_project, write_project
-from .settings import musixmatch_api_key, save_musixmatch_api_key
 from .url_import import import_youtube_source, validate_youtube_url
 
 
@@ -40,10 +39,6 @@ class LyricsMatchPayload(BaseModel):
     text: str = ""
 
 
-class LyricsSettingsPayload(BaseModel):
-    musixmatch_api_key: str = ""
-
-
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")
@@ -60,27 +55,6 @@ def health() -> dict:
         "demucs": bool(importlib.util.find_spec("demucs")),
         "whisperx": bool(importlib.util.find_spec("whisperx")),
         "yt_dlp": bool(importlib.util.find_spec("yt_dlp")),
-    }
-
-
-@app.get("/api/lyrics/settings")
-def get_lyrics_settings() -> dict:
-    key = musixmatch_api_key()
-    return {
-        "musixmatch_configured": bool(key),
-        "musixmatch_key_hint": f"••••{key[-4:]}" if key else "",
-    }
-
-
-@app.put("/api/lyrics/settings")
-def update_lyrics_settings(payload: LyricsSettingsPayload) -> dict:
-    api_key = payload.musixmatch_api_key.strip()
-    if api_key and len(api_key) < 8:
-        raise HTTPException(422, "La clé Musixmatch semble incomplète.")
-    save_musixmatch_api_key(api_key)
-    return {
-        "musixmatch_configured": bool(api_key),
-        "musixmatch_key_hint": f"••••{api_key[-4:]}" if api_key else "",
     }
 
 

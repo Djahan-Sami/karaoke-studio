@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
-from .settings import musixmatch_api_key
+from .lyrics_cleaning import is_known_transcription_hallucination
 
 
 USER_AGENT = (
@@ -260,63 +260,6 @@ def _from_lrclib(track: str, artist: str, duration: float) -> dict[str, Any] | N
     }
 
 
-def _musixmatch_body(endpoint: str, parameters: dict[str, Any], api_key: str) -> dict[str, Any] | None:
-    data = _request_json(
-        f"https://api.musixmatch.com/ws/1.1/{endpoint}",
-        {**parameters, "apikey": api_key},
-    )
-    if not isinstance(data, dict):
-        return None
-    message = data.get("message") or {}
-    if int((message.get("header") or {}).get("status_code") or 0) != 200:
-        return None
-    body = message.get("body")
-    return body if isinstance(body, dict) else None
-
-
-def _from_musixmatch(track: str, artist: str, duration: float) -> dict[str, Any] | None:
-    api_key = musixmatch_api_key()
-    if not api_key:
-        return None
-    common = {"q_track": track, "q_artist": artist}
-    subtitle_body = _musixmatch_body(
-        "matcher.subtitle.get",
-        {
-            **common,
-            "subtitle_format": "lrc",
-            "f_subtitle_length": round(duration) if duration else None,
-            "f_subtitle_length_max_deviation": 6,
-        },
-        api_key,
-    )
-    subtitle = (subtitle_body or {}).get("subtitle") or {}
-    if subtitle.get("subtitle_body"):
-        return {
-            "provider": "Musixmatch",
-            "track": track,
-            "artist": artist,
-            "kind": "synced",
-            "text": subtitle["subtitle_body"],
-            "catalog_score": 1.0,
-            "attribution": subtitle.get("subtitle_copyright") or "Paroles fournies par Musixmatch",
-        }
-
-    lyrics_body = _musixmatch_body("matcher.lyrics.get", common, api_key)
-    lyrics = (lyrics_body or {}).get("lyrics") or {}
-    text = str(lyrics.get("lyrics_body") or "").split("*******", 1)[0].strip()
-    if not text:
-        return None
-    return {
-        "provider": "Musixmatch",
-        "track": track,
-        "artist": artist,
-        "kind": "plain",
-        "text": text,
-        "catalog_score": 1.0,
-        "attribution": lyrics.get("lyrics_copyright") or "Paroles fournies par Musixmatch",
-    }
-
-
 def _genius_candidate_score(candidate: dict[str, Any], track: str, artist: str) -> float:
     title_score = SequenceMatcher(None, _normalize(track), _normalize(str(candidate.get("title") or ""))).ratio()
     primary_artist = candidate.get("primary_artist") or {}
@@ -368,6 +311,8 @@ def _from_genius(track: str, artist: str) -> dict[str, Any] | None:
 def _transcription_tokens(project: dict[str, Any]) -> list[str]:
     tokens: list[str] = []
     for segment in project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []:
+        if is_known_transcription_hallucination(str(segment.get("text") or "")):
+            continue
         segment_tokens = [
             _normalize(str(word.get("text") or word.get("word") or ""))
             for word in (segment.get("words") or [])
@@ -433,11 +378,16 @@ def find_online_lyrics(project: dict[str, Any]) -> dict[str, Any] | None:
     if not track or not artist:
         return None
     duration = float((project.get("audio") or {}).get("duration") or (project.get("source_metadata") or {}).get("duration") or 0)
+    heard = _transcription_tokens(project)
+    lrclib = _from_lrclib(track, artist, duration)
+    if lrclib and lrclib.get("kind") == "synced":
+        lrclib["version_similarity"] = _version_similarity(lrclib, heard)
+        return lrclib
+
     candidates = [
         candidate
         for candidate in (
-            _from_musixmatch(track, artist, duration),
-            _from_lrclib(track, artist, duration),
+            lrclib,
             _from_paroles_net(track, artist),
             _from_genius(track, artist),
         )
@@ -446,7 +396,6 @@ def find_online_lyrics(project: dict[str, Any]) -> dict[str, Any] | None:
     if not candidates:
         return None
 
-    heard = _transcription_tokens(project)
     for candidate in candidates:
         candidate["version_similarity"] = _version_similarity(candidate, heard)
     if heard:
@@ -466,7 +415,6 @@ def suggested_lyrics_sources(project: dict[str, Any]) -> list[dict[str, str]]:
     encoded = urlencode({"q": query}).removeprefix("q=")
     return [
         {"name": "Genius", "url": f"https://genius.com/search?q={encoded}"},
-        {"name": "Shazam", "url": f"https://www.google.com/search?q=site%3Ashazam.com+{encoded}"},
         {"name": "Paroles.net", "url": f"https://www.google.com/search?q=site%3Aparoles.net+{encoded}"},
     ]
 
@@ -605,11 +553,12 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
     if not source:
         project["lyrics_match"] = {
             "status": "not_found",
-            "message": "Aucun résultat dans les catalogues configurés.",
+            "message": "Aucune parole trouvée automatiquement.",
             "suggested_sources": suggested_lyrics_sources(project),
-            "musixmatch_configured": bool(musixmatch_api_key()),
         }
         return project
+
+    project.pop("lyrics_alignment_review", None)
 
     version_adaptations: list[dict[str, str]] = []
     if source.get("kind") == "plain" and project.get("source_captions"):
@@ -624,6 +573,13 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
     if source["kind"] == "synced":
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)
+        alignment_meta = {
+            "status": "aligned",
+            "engine": "catalog-lrc",
+            "aligned_lines": len(matched),
+            "total_lines": len(matched),
+            "skipped_lines": [],
+        }
     else:
         transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
         matched, confidence = align_plain_lyrics(str(source["text"]), transcription)
@@ -669,18 +625,6 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
                     "total_lines": len(matched),
                     "unmatched_lines": [matched[index]["text"] for index in unresolved],
                 }
-                project["lyrics_match"] = {
-                    "status": "version_mismatch",
-                    "applied": False,
-                    "provider": source["provider"],
-                    "matched_lines": len(matched) - len(unresolved),
-                    "total_lines": len(matched),
-                    "message": (
-                        f"{len(unresolved)} ligne(s) ne sont pas retrouvées dans cet enregistrement. "
-                        "Le timing précédent est conservé : vérifiez que les paroles correspondent exactement à cette version."
-                    ),
-                }
-                return project
 
             for line, report in zip(global_lines, quality["lines"], strict=True):
                 if report["status"] != "reliable":
@@ -688,8 +632,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
                 line["timing_issues"] = sorted(set((line.get("timing_issues") or []) + report["issues"]))
             matched = global_lines
             confidence = float((alignment_meta or {}).get("acoustic_score") or 0)
-            source["provider"] = "Alignement global"
-    if not matched or confidence < 0.18:
+    if not matched or (confidence < 0.18 and alignment_meta is None):
         project["lyrics_match"] = {
             "status": "low_confidence",
             "provider": source["provider"],
@@ -700,10 +643,12 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
 
     project.setdefault("lyrics_transcribed", project.get("lyrics") or [])
     project["lyrics"] = matched
-    project.pop("lyrics_alignment_review", None)
-    if supplied_text is not None:
-        project["trusted_lyrics_text"] = supplied_text
-    review_count = int((quality or {}).get("review_count") or 0)
+    if source.get("kind") == "plain":
+        project["trusted_lyrics_text"] = str(source.get("text") or supplied_text or "")
+    soft_review_count = int((quality or {}).get("review_count") or 0)
+    unreliable_count = int((quality or {}).get("unreliable_count") or 0)
+    review_count = soft_review_count + unreliable_count
+    synchronized_from_catalog = (alignment_meta or {}).get("engine") == "catalog-lrc"
     project["lyrics_match"] = {
         "status": "review" if review_count else "matched",
         "applied": True,
@@ -715,11 +660,18 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         "source_url": source.get("source_url"),
         "alignment": alignment_meta,
         "quality": quality,
+        "suggested_sources": suggested_lyrics_sources(project),
         "version_adaptations": version_adaptations,
         "message": (
-            f"Alignement global terminé : {review_count} ligne(s) restent à vérifier."
-            if review_count
-            else f"Paroles rapprochées avec {source['provider']}."
+            f"Synchronisation appliquée : {unreliable_count} ligne(s) utilisent un timing de secours à corriger."
+            if unreliable_count
+            else f"Synchronisation appliquée : {soft_review_count} timing(s) restent à vérifier."
+            if soft_review_count
+            else (
+                f"Paroles déjà synchronisées trouvées avec {source['provider']}."
+                if synchronized_from_catalog
+                else f"Paroles trouvées avec {source['provider']} et synchronisées avec cet audio."
+            )
         ),
     }
     return project

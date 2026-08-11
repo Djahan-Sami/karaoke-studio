@@ -119,7 +119,7 @@ def test_supplied_text_is_saved_as_matched_lyrics() -> None:
     assert improved["lyrics_transcribed"][0]["text"] == "Bonjour le monde"
 
 
-def test_global_alignment_refuses_to_apply_missing_lines(monkeypatch) -> None:
+def test_global_alignment_applies_partial_result_and_marks_missing_lines(monkeypatch) -> None:
     original = [{
         "text": "Transcription actuelle",
         "start": 1.0,
@@ -151,9 +151,10 @@ def test_global_alignment_refuses_to_apply_missing_lines(monkeypatch) -> None:
         }),
     )
     improved = improve_lyrics(project, "Paroles exactes")
-    assert improved["lyrics"] == original
-    assert improved["lyrics_match"]["status"] == "version_mismatch"
-    assert improved["lyrics_match"]["applied"] is False
+    assert improved["lyrics"][0]["text"] == "Paroles exactes"
+    assert improved["lyrics"][0]["timing_status"] == "unreliable"
+    assert improved["lyrics_match"]["status"] == "review"
+    assert improved["lyrics_match"]["applied"] is True
     assert improved["lyrics_alignment_review"]["unmatched_lines"] == ["Paroles exactes"]
 
 
@@ -198,7 +199,7 @@ def test_global_alignment_applies_complete_result(monkeypatch) -> None:
     assert improved["lyrics"][0]["text"] == "Texte fiable"
     assert improved["lyrics_match"]["status"] == "matched"
     assert improved["lyrics_match"]["applied"] is True
-    assert improved["lyrics_match"]["provider"] == "Alignement global"
+    assert improved["lyrics_match"]["provider"] == "Texte fourni"
 
 
 def test_fallback_sources_target_the_song() -> None:
@@ -206,7 +207,7 @@ def test_fallback_sources_target_the_song() -> None:
         "title": "Lorenzo - Freestyle Du Sale",
         "source_metadata": {"uploader": "Lorenzo"},
     })
-    assert [source["name"] for source in sources] == ["Genius", "Shazam", "Paroles.net"]
+    assert [source["name"] for source in sources] == ["Genius", "Paroles.net"]
     assert all("Lorenzo" in source["url"] for source in sources)
 
 
@@ -234,7 +235,6 @@ def test_parse_paroles_net_html_ignores_ads_and_headings() -> None:
 
 
 def test_find_online_lyrics_uses_genius_as_catalog_fallback(monkeypatch) -> None:
-    monkeypatch.setattr("app.lyrics_online._from_musixmatch", lambda *args: None)
     monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: None)
     monkeypatch.setattr("app.lyrics_online._from_paroles_net", lambda *args: None)
     monkeypatch.setattr(
@@ -270,10 +270,9 @@ def test_find_online_lyrics_prefers_the_version_heard_in_audio(monkeypatch) -> N
         "text": "bonjour le monde voici le refrain entendu",
         "catalog_score": 0.9,
     }
-    monkeypatch.setattr("app.lyrics_online._from_musixmatch", lambda *args: alternate)
     monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: None)
     monkeypatch.setattr("app.lyrics_online._from_paroles_net", lambda *args: recording)
-    monkeypatch.setattr("app.lyrics_online._from_genius", lambda *args: None)
+    monkeypatch.setattr("app.lyrics_online._from_genius", lambda *args: alternate)
     source = find_online_lyrics({
         "title": "Artiste - Titre",
         "source_metadata": {"uploader": "Artiste"},
@@ -284,3 +283,31 @@ def test_find_online_lyrics_prefers_the_version_heard_in_audio(monkeypatch) -> N
     })
     assert source["provider"] == "Version enregistrée"
     assert source["version_similarity"] == 1.0
+
+
+def test_find_online_lyrics_uses_synced_lrclib_without_acoustic_alignment(monkeypatch) -> None:
+    synced = {
+        "provider": "LRCLIB",
+        "track": "Titre",
+        "artist": "Artiste",
+        "kind": "synced",
+        "text": "[00:01.00]Bonjour",
+        "catalog_score": 0.95,
+    }
+    monkeypatch.setattr("app.lyrics_online._from_lrclib", lambda *args: synced)
+    monkeypatch.setattr(
+        "app.lyrics_online._from_paroles_net",
+        lambda *args: (_ for _ in ()).throw(AssertionError("Paroles.net ne doit pas être appelé")),
+    )
+    monkeypatch.setattr(
+        "app.lyrics_online._from_genius",
+        lambda *args: (_ for _ in ()).throw(AssertionError("Genius ne doit pas être appelé")),
+    )
+
+    source = find_online_lyrics({
+        "title": "Artiste - Titre",
+        "source_metadata": {"uploader": "Artiste", "duration": 120},
+    })
+
+    assert source["provider"] == "LRCLIB"
+    assert source["kind"] == "synced"
