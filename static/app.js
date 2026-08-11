@@ -14,6 +14,7 @@ document.querySelectorAll('.source-tab').forEach(button => button.addEventListen
   document.querySelectorAll('.source-tab').forEach(item => item.classList.toggle('active', item === button));
   $('#fileImportPanel').classList.toggle('hidden', state.sourceMode !== 'file');
   $('#urlImportPanel').classList.toggle('hidden', state.sourceMode !== 'url');
+  $('#identityHelp').classList.toggle('hidden', state.sourceMode !== 'url');
   audioInput.required = state.sourceMode === 'file';
   $('#urlInput').required = state.sourceMode === 'url';
 }));
@@ -92,6 +93,7 @@ uploadForm.addEventListener('submit', async event => {
         body: JSON.stringify({
           url: $('#urlInput').value,
           title: $('#titleInput').value,
+          artist: $('#artistInput').value,
           language: $('#languageInput').value,
           rights_confirmed: $('#rightsInput').checked,
         }),

@@ -74,7 +74,8 @@ h2 { font-size: 34px; }
 .url-import-panel > small { color: #687188; }
 .rights-confirmation { display: flex; align-items: flex-start; gap: 10px; color: #aab3c7; line-height: 1.45; cursor: pointer; }
 .rights-confirmation input { flex: 0 0 auto; width: 17px; height: 17px; margin: 1px 0 0; accent-color: var(--cyan); }
-.form-row { display: grid; grid-template-columns: 1.3fr 1fr; gap: 14px; margin: 16px 0; }
+.form-row { display: grid; grid-template-columns: 1.2fr 1fr .9fr; gap: 14px; margin: 16px 0 8px; }
+.identity-help { display: block; margin: 0 2px 16px; color: var(--cyan); font-size: 11px; line-height: 1.45; }
 label { color: var(--muted); font-size: 12px; font-weight: 600; }
 input, select, textarea { width: 100%; color: var(--text); background: #0b1222; border: 1px solid var(--line); border-radius: 11px; outline: none; }
 input, select { height: 45px; margin-top: 7px; padding: 0 13px; }

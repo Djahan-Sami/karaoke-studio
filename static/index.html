@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -49,8 +49,11 @@
           <small>Une seule vidéo, sans playlist • import local avec yt-dlp</small>
         </div>
         <div class="form-row">
-          <label>Titre
-            <input id="titleInput" name="title" type="text" placeholder="Détecté depuis le fichier">
+          <label>Titre de la chanson
+            <input id="titleInput" name="title" type="text" placeholder="Ex. La cage">
+          </label>
+          <label>Artiste
+            <input id="artistInput" name="artist" type="text" placeholder="Ex. Hugo TSR">
           </label>
           <label>Langue des paroles
             <select id="languageInput" name="language">
@@ -63,6 +66,7 @@
             </select>
           </label>
         </div>
+        <small id="identityHelp" class="identity-help hidden">Pour un lien YouTube, ces deux champs sont prioritaires sur le titre de la vidéo et le nom de la chaîne. Les accents, signes et petites fautes sont tolérés.</small>
         <button class="primary-button" type="submit"><span>Créer mon karaoké</span><b>→</b></button>
       </form>
       <p class="privacy-note">⌘ Traitement local — votre musique ne quitte pas cet ordinateur</p>
@@ -180,6 +184,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=12" defer></script>
+  <script src="/static/app.js?v=13" defer></script>
 </body>
 </html>

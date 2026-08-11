@@ -39,6 +39,40 @@ def test_song_identity_uses_youtube_title_and_uploader() -> None:
     assert song_identity(project) == ("Freestyle Du Sale", "Lorenzo")
 
 
+def test_manual_song_identity_overrides_incorrect_youtube_metadata() -> None:
+    project = {
+        "title": "Titre trompeur de la vidéo",
+        "lyrics_identity": {
+            "track": "La câge",
+            "artist": "Hugo TSR",
+            "source": "manual",
+        },
+        "source_metadata": {
+            "artist": "Mauvais artiste",
+            "uploader": "chambrefroideprod",
+        },
+    }
+    assert song_identity(project) == ("La câge", "Hugo TSR")
+
+
+def test_catalog_matching_tolerates_accents_symbols_and_small_typos(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.lyrics_online._request_json",
+        lambda *_args, **_kwargs: [{
+            "trackName": "La cage",
+            "artistName": "Hugo TSR",
+            "duration": 200,
+            "plainLyrics": "Une ligne de paroles assez longue pour constituer un résultat utilisable",
+        }],
+    )
+    from app.lyrics_online import _from_lrclib
+
+    result = _from_lrclib("La câge!", "Huggo T.S.R", 200)
+    assert result is not None
+    assert result["track"] == "La cage"
+    assert result["artist"] == "Hugo TSR"
+
+
 def test_song_identity_extracts_artist_and_track_from_radio_session() -> None:
     project = {
         "title": 'La Session France Info : Stupeflip "Gaelle"',

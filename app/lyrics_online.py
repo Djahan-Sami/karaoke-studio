@@ -37,10 +37,32 @@ def _tokens(text: str) -> list[str]:
     return [part for part in re.findall(r"[^\s]+", text) if _normalize(part)]
 
 
+def _catalog_query(*values: str) -> str:
+    """Build a provider query tolerant of accents and punctuation.
+
+    Normalizing each whitespace-delimited token keeps initials such as T.S.R
+    together while removing punctuation that can make catalog searches fail.
+    """
+    return " ".join(
+        normalized
+        for value in values
+        for part in value.split()
+        if (normalized := _normalize(part))
+    )
+
+
 def song_identity(project: dict[str, Any]) -> tuple[str, str]:
+    manual = project.get("lyrics_identity") or {}
+    manual_track = str(manual.get("track") or "").strip()
+    manual_artist = str(manual.get("artist") or "").strip()
+    if manual_track and manual_artist:
+        # These fields were entered explicitly by the user and must not be
+        # replaced by a YouTube channel name or other inferred metadata.
+        return manual_track, manual_artist
+
     metadata = project.get("source_metadata") or {}
-    artist = str(metadata.get("artist") or "").strip()
-    track = str(metadata.get("track") or project.get("title") or metadata.get("title") or "").strip()
+    artist = manual_artist or str(metadata.get("artist") or "").strip()
+    track = manual_track or str(metadata.get("track") or project.get("title") or metadata.get("title") or "").strip()
     artist = re.sub(r"\s+-\s+Topic$", "", artist, flags=re.IGNORECASE).strip()
     track = TITLE_NOISE.sub(" ", track).strip(" -–—")
 
@@ -237,7 +259,7 @@ def _from_lrclib(track: str, artist: str, duration: float) -> dict[str, Any] | N
         {"track_name": track, "artist_name": artist},
     )
     if not isinstance(results, list) or not results:
-        results = _request_json("https://lrclib.net/api/search", {"q": f"{artist} {track}"})
+        results = _request_json("https://lrclib.net/api/search", {"q": _catalog_query(artist, track)})
     if not isinstance(results, list) or not results:
         return None
     ranked = sorted(results, key=lambda item: _candidate_score(item, track, artist, duration), reverse=True)
@@ -268,7 +290,7 @@ def _genius_candidate_score(candidate: dict[str, Any], track: str, artist: str) 
 
 
 def _from_genius(track: str, artist: str) -> dict[str, Any] | None:
-    data = _request_json("https://genius.com/api/search/song", {"q": f"{artist} {track}"})
+    data = _request_json("https://genius.com/api/search/song", {"q": _catalog_query(artist, track)})
     sections = ((data or {}).get("response") or {}).get("sections") if isinstance(data, dict) else None
     if not isinstance(sections, list):
         return None

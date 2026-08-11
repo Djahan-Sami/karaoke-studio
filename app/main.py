@@ -31,6 +31,7 @@ class LyricsPayload(BaseModel):
 class UrlImportPayload(BaseModel):
     url: str
     title: str = ""
+    artist: str = ""
     language: str = "fr"
     rights_confirmed: bool = False
 
@@ -63,6 +64,7 @@ def create_project(
     background_tasks: BackgroundTasks,
     audio: UploadFile = File(...),
     title: str = Form(""),
+    artist: str = Form(""),
     language: str = Form("fr"),
 ) -> dict:
     original_name = Path(audio.filename or "song.wav").name
@@ -86,9 +88,10 @@ def create_project(
             destination.write(chunk)
 
     timestamp = now_iso()
+    resolved_title = title.strip() or Path(original_name).stem
     project = {
         "id": project_id,
-        "title": title.strip() or Path(original_name).stem,
+        "title": resolved_title,
         "original_name": original_name,
         "language": None if language == "auto" else language,
         "status": "queued",
@@ -101,6 +104,12 @@ def create_project(
         "created_at": timestamp,
         "updated_at": timestamp,
     }
+    if title.strip() or artist.strip():
+        project["lyrics_identity"] = {
+            "track": resolved_title,
+            "artist": artist.strip(),
+            "source": "manual",
+        }
     write_project(project)
     background_tasks.add_task(process_project, project_id)
     return public_project(project)
@@ -122,6 +131,7 @@ def create_project_from_url(payload: UrlImportPayload, background_tasks: Backgro
     folder.mkdir(parents=True, exist_ok=False)
     timestamp = now_iso()
     custom_title = payload.title.strip()
+    custom_artist = payload.artist.strip()
     project = {
         "id": project_id,
         "title": custom_title or "Import YouTube",
@@ -138,6 +148,12 @@ def create_project_from_url(payload: UrlImportPayload, background_tasks: Backgro
         "created_at": timestamp,
         "updated_at": timestamp,
     }
+    if custom_title or custom_artist:
+        project["lyrics_identity"] = {
+            "track": custom_title,
+            "artist": custom_artist,
+            "source": "manual",
+        }
     write_project(project)
     background_tasks.add_task(import_youtube_source, project_id, url)
     return public_project(project)

@@ -6,7 +6,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
-from app.main import LyricsPayload, app, render, update_lyrics
+from app.main import LyricsPayload, UrlImportPayload, app, create_project_from_url, render, update_lyrics
 from app.pipeline import render_project
 from app.url_import import validate_youtube_url
 
@@ -46,6 +46,28 @@ def test_url_import_rejects_non_youtube_hosts() -> None:
         json={"url": "https://example.com/song", "rights_confirmed": True},
     )
     assert response.status_code == 422
+
+
+def test_url_import_saves_manual_title_and_artist_as_lyrics_identity(tmp_path, monkeypatch) -> None:
+    saved: dict = {}
+    monkeypatch.setattr("app.main.project_dir", lambda _project_id: tmp_path / "project")
+    monkeypatch.setattr("app.main.write_project", lambda project: saved.update(project))
+
+    created = create_project_from_url(
+        UrlImportPayload(
+            url="https://youtu.be/example",
+            title="La câge",
+            artist="Huggo T.S.R",
+            rights_confirmed=True,
+        ),
+        BackgroundTasks(),
+    )
+
+    assert created["lyrics_identity"] == {
+        "track": "La câge",
+        "artist": "Huggo T.S.R",
+        "source": "manual",
+    }
 
 
 def test_youtube_url_validation() -> None:
