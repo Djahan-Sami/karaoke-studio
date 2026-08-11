@@ -21,7 +21,9 @@ USER_AGENT = (
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{2}(?:\.\d{1,3})?)\]")
 SECTION_LINE = re.compile(r"^\s*\[[^]]+]\s*$")
 TITLE_NOISE = re.compile(
-    r"\s*[\[(](?:official|officiel|lyrics?|paroles|audio|video|clip|visuali[sz]er).*?[\])]\s*",
+    r"\s*[\[(][^\])]*(?:official|officiel|lyrics?|paroles|audio|video|clip|visuali[sz]er|"
+    r"remaster(?:ed|is[ée]e?)?|(?:version\s+)?live|acousti(?:c|que)|radio\s+edit|remix|instrumental)"
+    r"[^\])]*[\])]\s*",
     re.IGNORECASE,
 )
 

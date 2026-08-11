@@ -47,6 +47,17 @@ def test_song_identity_extracts_artist_and_track_from_radio_session() -> None:
     assert song_identity(project) == ("Gaelle", "Stupeflip")
 
 
+def test_song_identity_removes_catalog_version_suffixes() -> None:
+    project = {
+        "title": "Les dingues et les paumés (Remastered 2018)",
+        "source_metadata": {"uploader": "Hubert-Félix Thiéfaine"},
+    }
+    assert song_identity(project) == (
+        "Les dingues et les paumés",
+        "Hubert-Félix Thiéfaine",
+    )
+
+
 def test_parse_lrc_creates_timed_lines() -> None:
     lines = parse_lrc("[00:12.50]Première ligne\n[00:15.00]Deuxième ligne", 20)
     assert lines == [
