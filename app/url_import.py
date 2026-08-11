@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -18,6 +19,11 @@ YOUTUBE_HOSTS = {
     "music.youtube.com",
     "youtu.be",
 }
+YOUTUBE_DOWNLOAD_STRATEGIES: tuple[tuple[str, dict[str, Any] | None], ...] = (
+    ("default", None),
+    ("android-vr", {"youtube": {"player_client": ["android_vr"]}}),
+    ("web-embedded", {"youtube": {"player_client": ["web_embedded"]}}),
+)
 
 
 def parse_youtube_json3(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -95,6 +101,38 @@ def _set_import_error(project_id: str, message: str, error: str) -> None:
     write_project(project)
 
 
+def _remove_partial_sources(folder: Path) -> None:
+    for candidate in folder.glob("source.*"):
+        if candidate.is_file():
+            candidate.unlink(missing_ok=True)
+
+
+def _download_youtube_audio(
+    yt_dlp: Any,
+    project: dict[str, Any],
+    folder: Path,
+    url: str,
+    base_options: dict[str, Any],
+) -> tuple[dict[str, Any], str]:
+    last_error: Exception | None = None
+    for attempt, (strategy, extractor_args) in enumerate(YOUTUBE_DOWNLOAD_STRATEGIES):
+        options = dict(base_options)
+        if extractor_args:
+            options["extractor_args"] = extractor_args
+        if attempt:
+            project["message"] = "YouTube a refusé le premier accès, nouvelle tentative"
+            write_project(project)
+        try:
+            with yt_dlp.YoutubeDL(options) as downloader:
+                return downloader.extract_info(url, download=True), strategy
+        except Exception as exc:
+            last_error = exc
+            _remove_partial_sources(folder)
+
+    assert last_error is not None
+    raise last_error
+
+
 def import_youtube_source(project_id: str, url: str) -> None:
     """Download one authorized YouTube source, then run the normal pipeline."""
     folder = project_dir(project_id)
@@ -112,6 +150,7 @@ def import_youtube_source(project_id: str, url: str) -> None:
             "stage": "import",
             "progress": 1,
             "message": "Connexion à la source YouTube",
+            "source_url": url,
         })
         write_project(project)
 
@@ -142,12 +181,18 @@ def import_youtube_source(project_id: str, url: str) -> None:
             "no_warnings": True,
             "cachedir": False,
             "socket_timeout": 30,
+            "source_address": "0.0.0.0",
             "retries": 3,
             "fragment_retries": 3,
+            "color": "never",
+            "remote_components": {"ejs:github"},
             "progress_hooks": [progress_hook],
         }
-        with yt_dlp.YoutubeDL(options) as downloader:
-            info = downloader.extract_info(url, download=True)
+        if node_path := shutil.which("node"):
+            options["js_runtimes"] = {"node": {"path": node_path}}
+        info, download_strategy = _download_youtube_audio(
+            yt_dlp, project, folder, url, options,
+        )
 
         candidates = [
             path for path in folder.glob("source.*")
@@ -167,6 +212,7 @@ def import_youtube_source(project_id: str, url: str) -> None:
         project.update({
             "original_name": source.name,
             "import_method": "yt-dlp",
+            "youtube_download_strategy": download_strategy,
             "source_metadata": {
                 "id": info.get("id"),
                 "title": remote_title,
@@ -186,7 +232,11 @@ def import_youtube_source(project_id: str, url: str) -> None:
         write_project(project)
         process_project(project_id)
     except Exception as exc:
-        for partial in folder.glob("source.*"):
-            if partial.suffix in {".part", ".ytdl"}:
-                partial.unlink(missing_ok=True)
-        _set_import_error(project_id, str(exc), type(exc).__name__)
+        _remove_partial_sources(folder)
+        message = str(exc)
+        if "HTTP Error 403" in message or "403: Forbidden" in message:
+            message = (
+                "YouTube refuse l'accès à cette piste (erreur 403), même après les tentatives de secours. "
+                "La vidéo peut exiger une connexion, un PO Token, ou être bloquée par un VPN ou sa région."
+            )
+        _set_import_error(project_id, message, type(exc).__name__)

@@ -68,4 +68,58 @@ def test_import_downloads_one_source_then_starts_pipeline(tmp_path, monkeypatch)
     assert project["files"]["source"] == "source.webm"
     assert project["title"] == "Titre détecté"
     assert project["import_method"] == "yt-dlp"
+    assert project["source_url"] == "https://youtu.be/video-id"
+    assert project["youtube_download_strategy"] == "default"
     assert pipeline_calls == ["project-id"]
+
+
+def test_import_retries_a_403_with_an_alternate_youtube_client(tmp_path, monkeypatch) -> None:
+    project = {
+        "id": "project-id",
+        "title": "Import YouTube",
+        "title_is_custom": False,
+        "status": "queued",
+        "stage": "import",
+        "progress": 0,
+        "message": "En attente",
+        "files": {},
+    }
+    attempts: list[dict] = []
+
+    class FakeYoutubeDL:
+        def __init__(self, options) -> None:
+            self.options = options
+            attempts.append(options)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def extract_info(self, _url: str, download: bool) -> dict:
+            assert download is True
+            if len(attempts) == 1:
+                (tmp_path / "source.m4a.part").write_bytes(b"partial")
+                raise RuntimeError("HTTP Error 403: Forbidden")
+            (tmp_path / "source.m4a").write_bytes(b"fake audio")
+            return {"id": "video-id", "title": "Titre", "duration": 180}
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=FakeYoutubeDL))
+    monkeypatch.setattr(url_import, "project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr(url_import, "read_project", lambda _project_id: project)
+    monkeypatch.setattr(url_import, "write_project", lambda updated: project.update(updated))
+    monkeypatch.setattr(url_import, "process_project", lambda _project_id: None)
+    monkeypatch.setattr(url_import.shutil, "which", lambda name: "C:/node.exe" if name == "node" else None)
+
+    url_import.import_youtube_source("project-id", "https://youtu.be/video-id")
+
+    assert len(attempts) == 2
+    assert attempts[0]["source_address"] == "0.0.0.0"
+    assert attempts[0]["js_runtimes"] == {"node": {"path": "C:/node.exe"}}
+    assert "extractor_args" not in attempts[0]
+    assert attempts[1]["extractor_args"] == {
+        "youtube": {"player_client": ["android_vr"]},
+    }
+    assert not (tmp_path / "source.m4a.part").exists()
+    assert project["youtube_download_strategy"] == "android-vr"
