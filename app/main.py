@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .batch import process_persisted_batch, resume_persisted_batches
-from .export_paths import migrate_legacy_exports
+from .export_paths import migrate_legacy_exports, sync_existing_export_audio
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import (
     OUTPUTS_DIR,
@@ -36,6 +36,7 @@ MAX_UPLOAD_SIZE = 250 * 1024 * 1024
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     migrate_legacy_exports()
+    sync_existing_export_audio()
     resume_persisted_batches()
     yield
 

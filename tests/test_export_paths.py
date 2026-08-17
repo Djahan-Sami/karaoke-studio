@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from app.export_paths import (
+    copy_export_audio,
     export_destination,
     migrate_legacy_exports,
     output_url,
@@ -67,3 +68,54 @@ def test_legacy_export_is_copied_and_project_url_is_updated(tmp_path: Path, monk
     assert target.read_bytes() == b"old video"
     assert project["output_url"] == "/outputs/Artiste%20-%20La%20chanson/Artiste%20-%20La%20chanson%20-%20Karaok%C3%A9.mp4"
     assert written
+
+
+def test_instrumental_and_vocals_are_copied_next_to_video(tmp_path: Path, monkeypatch) -> None:
+    projects = tmp_path / "projects"
+    project_folder = projects / "song123"
+    project_folder.mkdir(parents=True)
+    (project_folder / "instrumental.wav").write_bytes(b"instrumental audio")
+    (project_folder / "vocals.wav").write_bytes(b"isolated voice")
+    exports = tmp_path / "Exports"
+    video_folder = exports / "Artiste - Titre"
+    video_folder.mkdir(parents=True)
+    project = {
+        "id": "song123",
+        "title": "Titre",
+        "lyrics_identity": {"track": "Titre", "artist": "Artiste"},
+        "files": {"instrumental": "instrumental.wav", "vocals": "vocals.wav"},
+        "exports": {"clean": "Artiste - Titre/Artiste - Titre - Karaoké.mp4"},
+    }
+    monkeypatch.setattr("app.store.PROJECTS_DIR", projects)
+
+    copied = copy_export_audio(project, exports)
+
+    instrumental = video_folder / "Artiste - Titre - Instrumental.wav"
+    vocals = video_folder / "Artiste - Titre - Voix isolée.wav"
+    assert instrumental.read_bytes() == b"instrumental audio"
+    assert vocals.read_bytes() == b"isolated voice"
+    assert copied == {
+        "clean_instrumental": "Artiste - Titre/Artiste - Titre - Instrumental.wav",
+        "clean_vocals": "Artiste - Titre/Artiste - Titre - Voix isolée.wav",
+    }
+
+
+def test_duplicate_song_audio_uses_the_same_number_as_its_video(tmp_path: Path, monkeypatch) -> None:
+    projects = tmp_path / "projects"
+    project_folder = projects / "song456"
+    project_folder.mkdir(parents=True)
+    (project_folder / "instrumental.wav").write_bytes(b"second instrumental")
+    exports = tmp_path / "Exports"
+    (exports / "Artiste - Titre").mkdir(parents=True)
+    project = {
+        "id": "song456",
+        "title": "Titre",
+        "lyrics_identity": {"track": "Titre", "artist": "Artiste"},
+        "files": {"instrumental": "instrumental.wav"},
+        "exports": {"clean": "Artiste - Titre/Artiste - Titre - Karaoké (2).mp4"},
+    }
+    monkeypatch.setattr("app.store.PROJECTS_DIR", projects)
+
+    copy_export_audio(project, exports)
+
+    assert (exports / "Artiste - Titre" / "Artiste - Titre - Instrumental (2).wav").is_file()

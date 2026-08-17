@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .export_paths import export_destination, output_url
+from .export_paths import copy_export_audio, export_destination, output_url
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
 from .timing import tighten_final_word_timings
@@ -305,6 +305,14 @@ def render_project(project_id: str, variant: str = "clean") -> None:
         project["files"]["video"] = output.name
         project.setdefault("exports", {})[variant] = relative_output
         project["output_url"] = output_url(relative_output)
+        try:
+            project.setdefault("export_audio", {}).update(
+                copy_export_audio(project, OUTPUTS_DIR, {variant})
+            )
+        except (OSError, RuntimeError) as exc:
+            warning = f"La vidéo est prête, mais les pistes audio n’ont pas pu être copiées : {exc}"
+            if warning not in project.setdefault("warnings", []):
+                project["warnings"].append(warning)
         project["status"] = "ready"
         _update(project, stage="ready", progress=100, message="Vidéo exportée")
     except Exception as exc:

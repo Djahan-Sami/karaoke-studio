@@ -56,7 +56,7 @@ Double-click `Karaoke Studio.exe` at the repository root. The launcher starts th
 
 On a new computer, the first launch creates a private Python 3.11 environment under `%LOCALAPPDATA%\KaraokeStudio` and installs the AI dependencies. This first setup requires an internet connection, several gigabytes of disk space, and can take several minutes. Models are still downloaded on first use.
 
-When the Windows launcher is used, imported songs and intermediate files stay under `%LOCALAPPDATA%\KaraokeStudio\data`. Finished MP4 files are organized in the visible `Exports/Artist - Title/` folder next to the launcher. The interface includes a shortcut that opens this folder.
+When the Windows launcher is used, imported songs and intermediate files stay under `%LOCALAPPDATA%\KaraokeStudio\data`. Finished files are organized in the visible `Exports/Artist - Title/` folder next to the launcher. Each song folder contains the MP4, the instrumental, and the isolated vocal track. The interface includes a shortcut that opens this folder.
 
 ### Requirements
 
