@@ -9,6 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .batch import process_youtube_batch
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import OUTPUTS_DIR, PROJECTS_DIR, ROOT, now_iso, project_dir, public_project, read_project, write_project
 from .url_import import import_youtube_source, validate_youtube_url
@@ -32,6 +33,18 @@ class UrlImportPayload(BaseModel):
     url: str
     title: str = ""
     artist: str = ""
+    language: str = "fr"
+    rights_confirmed: bool = False
+
+
+class UrlSongPayload(BaseModel):
+    url: str
+    title: str = ""
+    artist: str = ""
+
+
+class UrlBatchPayload(BaseModel):
+    songs: list[UrlSongPayload] = Field(default_factory=list)
     language: str = "fr"
     rights_confirmed: bool = False
 
@@ -115,17 +128,7 @@ def create_project(
     return public_project(project)
 
 
-@app.post("/api/projects/from-url", status_code=201)
-def create_project_from_url(payload: UrlImportPayload, background_tasks: BackgroundTasks) -> dict:
-    if not payload.rights_confirmed:
-        raise HTTPException(400, "Confirmez que vous êtes autorisé à télécharger et traiter ce contenu.")
-    try:
-        url = validate_youtube_url(payload.url)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from None
-    if payload.language not in {"auto", "fr", "en", "es", "de", "it"}:
-        raise HTTPException(422, "Langue non prise en charge.")
-
+def _create_url_project(payload: UrlImportPayload, batch: dict | None = None) -> dict:
     project_id = uuid.uuid4().hex
     folder = project_dir(project_id)
     folder.mkdir(parents=True, exist_ok=False)
@@ -154,9 +157,81 @@ def create_project_from_url(payload: UrlImportPayload, background_tasks: Backgro
             "artist": custom_artist,
             "source": "manual",
         }
+    if batch:
+        project.update(batch)
     write_project(project)
+    return project
+
+
+@app.post("/api/projects/from-url", status_code=201)
+def create_project_from_url(payload: UrlImportPayload, background_tasks: BackgroundTasks) -> dict:
+    if not payload.rights_confirmed:
+        raise HTTPException(400, "Confirmez que vous êtes autorisé à télécharger et traiter ce contenu.")
+    try:
+        url = validate_youtube_url(payload.url)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if payload.language not in {"auto", "fr", "en", "es", "de", "it"}:
+        raise HTTPException(422, "Langue non prise en charge.")
+
+    project = _create_url_project(payload)
+    project_id = project["id"]
     background_tasks.add_task(import_youtube_source, project_id, url)
     return public_project(project)
+
+
+@app.post("/api/projects/from-urls", status_code=201)
+def create_projects_from_urls(payload: UrlBatchPayload, background_tasks: BackgroundTasks) -> dict:
+    if not payload.rights_confirmed:
+        raise HTTPException(400, "Confirmez que vous êtes autorisé à télécharger et traiter ces contenus.")
+    if payload.language not in {"auto", "fr", "en", "es", "de", "it"}:
+        raise HTTPException(422, "Langue non prise en charge.")
+    if not 2 <= len(payload.songs) <= 20:
+        raise HTTPException(422, "Ajoutez entre 2 et 20 chansons à la file.")
+
+    validated: list[tuple[UrlSongPayload, str]] = []
+    seen: set[str] = set()
+    for song in payload.songs:
+        try:
+            url = validate_youtube_url(song.url)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        if url in seen:
+            raise HTTPException(422, "Le même lien YouTube apparaît plusieurs fois dans la file.")
+        seen.add(url)
+        validated.append((song, url))
+
+    batch_id = uuid.uuid4().hex
+    projects: list[dict] = []
+    jobs: list[dict[str, str]] = []
+    total = len(validated)
+    for index, (song, url) in enumerate(validated):
+        project = _create_url_project(
+            UrlImportPayload(
+                url=url,
+                title=song.title,
+                artist=song.artist,
+                language=payload.language,
+                rights_confirmed=True,
+            ),
+            {
+                "batch_id": batch_id,
+                "batch_index": index + 1,
+                "batch_total": total,
+                "batch_status": "queued",
+                "queue_position": index + 1,
+                "auto_render": True,
+                "message": f"En attente — position {index + 1} sur {total}",
+            },
+        )
+        projects.append(project)
+        jobs.append({"project_id": project["id"], "url": url})
+
+    background_tasks.add_task(process_youtube_batch, jobs)
+    return {
+        "batch_id": batch_id,
+        "projects": [public_project(project) for project in projects],
+    }
 
 
 @app.get("/api/projects/{project_id}")

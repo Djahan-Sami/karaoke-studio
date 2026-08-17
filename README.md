@@ -13,6 +13,7 @@ The project was designed as a practical experiment around music source separatio
 
 - Import MP3, WAV, M4A, AAC, FLAC, OGG, or Opus files.
 - Import one authorized YouTube video directly with yt-dlp, without handling an MP3 manually.
+- Queue up to 20 YouTube songs, process them sequentially, and automatically export a separate MP4 for each one.
 - Optionally enter the song title and artist at import; these values take priority over noisy YouTube metadata, with accent, punctuation, and small typo tolerance during lyric lookup.
 - Separate vocals and accompaniment with Demucs.
 - Compare two accompaniment strategies:

@@ -6,7 +6,17 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
-from app.main import LyricsPayload, UrlImportPayload, app, create_project_from_url, render, update_lyrics
+from app.main import (
+    LyricsPayload,
+    UrlBatchPayload,
+    UrlImportPayload,
+    UrlSongPayload,
+    app,
+    create_project_from_url,
+    create_projects_from_urls,
+    render,
+    update_lyrics,
+)
 from app.pipeline import render_project
 from app.url_import import validate_youtube_url
 
@@ -68,6 +78,46 @@ def test_url_import_saves_manual_title_and_artist_as_lyrics_identity(tmp_path, m
         "artist": "Huggo T.S.R",
         "source": "manual",
     }
+
+
+def test_batch_import_creates_one_queued_project_per_song(tmp_path, monkeypatch) -> None:
+    saved: list[dict] = []
+    monkeypatch.setattr("app.main.project_dir", lambda project_id: tmp_path / project_id)
+    monkeypatch.setattr("app.main.write_project", lambda project: saved.append(dict(project)))
+    background = BackgroundTasks()
+
+    result = create_projects_from_urls(
+        UrlBatchPayload(
+            songs=[
+                UrlSongPayload(url="https://youtu.be/first", title="Première", artist="Artiste A"),
+                UrlSongPayload(url="https://youtu.be/second", title="Deuxième", artist="Artiste B"),
+            ],
+            language="fr",
+            rights_confirmed=True,
+        ),
+        background,
+    )
+
+    assert len(result["projects"]) == 2
+    assert [project["queue_position"] for project in result["projects"]] == [1, 2]
+    assert all(project["auto_render"] for project in result["projects"])
+    assert result["projects"][0]["lyrics_identity"]["artist"] == "Artiste A"
+    assert len(background.tasks) == 1
+
+
+def test_batch_import_rejects_duplicate_links() -> None:
+    with pytest.raises(HTTPException) as error:
+        create_projects_from_urls(
+            UrlBatchPayload(
+                songs=[
+                    UrlSongPayload(url="https://youtu.be/same"),
+                    UrlSongPayload(url="https://youtu.be/same"),
+                ],
+                rights_confirmed=True,
+            ),
+            BackgroundTasks(),
+        )
+    assert error.value.status_code == 422
 
 
 def test_youtube_url_validation() -> None:

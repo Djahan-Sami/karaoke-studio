@@ -1,22 +1,83 @@
 const $ = (selector) => document.querySelector(selector);
-const state = { project: null, polling: null, selectedVariant: 'clean', sourceMode: 'file' };
+const state = {
+  project: null,
+  polling: null,
+  batchProjects: [],
+  batchPolling: null,
+  selectedVariant: 'clean',
+  sourceMode: 'file',
+};
 
 const welcomeView = $('#welcomeView');
 const projectView = $('#projectView');
+const batchView = $('#batchView');
 const uploadForm = $('#uploadForm');
 const audioInput = $('#audioInput');
 const dropZone = $('#dropZone');
 const fileChoice = $('#fileChoice');
 const audio = $('#karaokeAudio');
 
+function renumberUrlRows() {
+  const rows = [...document.querySelectorAll('.url-song-row')];
+  rows.forEach((row, index) => {
+    row.querySelector('.url-song-number').textContent = `Musique ${index + 1}`;
+    row.querySelector('.remove-url-row').classList.toggle('hidden', rows.length === 1);
+  });
+  const label = state.sourceMode === 'url' && rows.length > 1
+    ? `Créer mes ${rows.length} karaokés`
+    : 'Créer mon karaoké';
+  uploadForm.querySelector('button[type=submit] span').textContent = label;
+}
+
+function addUrlRow(values = {}) {
+  const row = document.createElement('div');
+  row.className = 'url-song-row';
+  row.innerHTML = `
+    <div class="url-song-heading">
+      <strong class="url-song-number"></strong>
+      <button class="remove-url-row ghost-button" type="button" aria-label="Retirer cette musique">× Retirer</button>
+    </div>
+    <div class="url-song-grid">
+      <label>Lien YouTube
+        <input class="queue-url" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…">
+      </label>
+      <label>Titre <small>recommandé</small>
+        <input class="queue-title" type="text" placeholder="Ex. La cage">
+      </label>
+      <label>Artiste <small>recommandé</small>
+        <input class="queue-artist" type="text" placeholder="Ex. Hugo TSR">
+      </label>
+    </div>`;
+  row.querySelector('.queue-url').value = values.url || '';
+  row.querySelector('.queue-title').value = values.title || '';
+  row.querySelector('.queue-artist').value = values.artist || '';
+  $('#urlQueue').append(row);
+  renumberUrlRows();
+  if (state.sourceMode === 'url') row.querySelector('.queue-url').focus();
+}
+
+$('#addUrlRowButton').addEventListener('click', () => {
+  if (document.querySelectorAll('.url-song-row').length >= 20) return toast('La file est limitée à 20 chansons.');
+  addUrlRow();
+});
+$('#urlQueue').addEventListener('click', event => {
+  const button = event.target.closest('.remove-url-row');
+  if (!button) return;
+  button.closest('.url-song-row').remove();
+  renumberUrlRows();
+});
+addUrlRow();
+
 document.querySelectorAll('.source-tab').forEach(button => button.addEventListener('click', () => {
   state.sourceMode = button.dataset.sourceMode;
   document.querySelectorAll('.source-tab').forEach(item => item.classList.toggle('active', item === button));
   $('#fileImportPanel').classList.toggle('hidden', state.sourceMode !== 'file');
   $('#urlImportPanel').classList.toggle('hidden', state.sourceMode !== 'url');
-  $('#identityHelp').classList.toggle('hidden', state.sourceMode !== 'url');
+  document.querySelectorAll('.single-song-identity').forEach(label => label.classList.toggle('hidden', state.sourceMode === 'url'));
+  uploadForm.classList.toggle('url-mode', state.sourceMode === 'url');
   audioInput.required = state.sourceMode === 'file';
-  $('#urlInput').required = state.sourceMode === 'url';
+  document.querySelectorAll('.queue-url').forEach(input => { input.required = state.sourceMode === 'url'; });
+  renumberUrlRows();
 }));
 
 function toast(message) {
@@ -87,17 +148,41 @@ uploadForm.addEventListener('submit', async event => {
   button.querySelector('span').textContent = 'Import en cours…';
   try {
     if (state.sourceMode === 'url') {
-      state.project = await api('/api/projects/from-url', {
+      const songs = [...document.querySelectorAll('.url-song-row')].map(row => ({
+        url: row.querySelector('.queue-url').value.trim(),
+        title: row.querySelector('.queue-title').value.trim(),
+        artist: row.querySelector('.queue-artist').value.trim(),
+      }));
+      if (songs.some(song => !song.url)) throw new Error('Ajoutez un lien YouTube pour chaque musique.');
+      const endpoint = songs.length > 1 ? '/api/projects/from-urls' : '/api/projects/from-url';
+      const payload = songs.length > 1
+        ? {
+            songs,
+            language: $('#languageInput').value,
+            rights_confirmed: $('#rightsInput').checked,
+          }
+        : {
+            ...songs[0],
+            language: $('#languageInput').value,
+            rights_confirmed: $('#rightsInput').checked,
+          };
+      const result = await api(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: $('#urlInput').value,
-          title: $('#titleInput').value,
-          artist: $('#artistInput').value,
-          language: $('#languageInput').value,
-          rights_confirmed: $('#rightsInput').checked,
-        }),
+        body: JSON.stringify(payload),
       });
+      if (songs.length > 1) {
+        state.batchProjects = result.projects;
+        const ids = state.batchProjects.map(project => project.id).join(',');
+        history.replaceState({}, '', `/?batch=${ids}`);
+        welcomeView.classList.add('hidden');
+        projectView.classList.add('hidden');
+        batchView.classList.remove('hidden');
+        renderBatch();
+        startBatchPolling();
+        return;
+      }
+      state.project = result;
     } else {
       state.project = await api('/api/projects', { method: 'POST', body: new FormData(uploadForm) });
     }
@@ -109,7 +194,7 @@ uploadForm.addEventListener('submit', async event => {
   } catch (error) {
     toast(error.message);
     button.disabled = false;
-    button.querySelector('span').textContent = 'Créer mon karaoké';
+    renumberUrlRows();
   }
 });
 
@@ -117,6 +202,66 @@ function startPolling() {
   clearInterval(state.polling);
   state.polling = setInterval(loadProject, 1200);
   loadProject();
+}
+
+function batchFinished(project) {
+  return Boolean(project.output_url) || ['error', 'needs_review'].includes(project.batch_status);
+}
+
+function startBatchPolling() {
+  clearInterval(state.batchPolling);
+  state.batchPolling = setInterval(loadBatchProjects, 1500);
+  loadBatchProjects();
+}
+
+async function loadBatchProjects() {
+  if (!state.batchProjects.length) return;
+  try {
+    state.batchProjects = await Promise.all(
+      state.batchProjects.map(project => api(`/api/projects/${project.id}`)),
+    );
+    renderBatch();
+    if (state.batchProjects.every(batchFinished)) clearInterval(state.batchPolling);
+  } catch (error) { toast(error.message); }
+}
+
+function renderBatch() {
+  const projects = state.batchProjects;
+  const completed = projects.filter(project => project.output_url).length;
+  const errors = projects.filter(project => project.batch_status === 'error').length;
+  const reviews = projects.filter(project => project.batch_status === 'needs_review').length;
+  const active = projects.find(project => ['processing', 'rendering'].includes(project.batch_status));
+  $('#batchSummary').textContent = active
+    ? `${completed} sur ${projects.length} terminée(s) · ${active.title} est en cours`
+    : completed === projects.length
+      ? `${completed} vidéo(s) MP4 prête(s)`
+      : `${completed} terminée(s) · ${errors} erreur(s) · ${reviews} à vérifier`;
+  $('#batchList').innerHTML = projects.map(project => {
+    const status = project.output_url ? 'MP4 prêt'
+      : project.batch_status === 'queued' ? `En attente · position ${project.queue_position || '?'}`
+      : project.batch_status === 'rendering' ? 'Export MP4 en cours'
+      : project.batch_status === 'needs_review' ? 'Paroles à vérifier'
+      : project.batch_status === 'error' ? 'Erreur'
+      : 'Traitement en cours';
+    const statusClass = project.output_url ? 'complete'
+      : project.batch_status === 'error' ? 'error'
+      : project.batch_status === 'needs_review' ? 'review'
+      : project.batch_status === 'queued' ? 'queued' : 'active';
+    const title = project.title === 'Import YouTube' ? `Musique ${project.batch_index}` : project.title;
+    const progress = project.output_url ? 100 : Number(project.progress || 0);
+    return `<article class="batch-card ${statusClass}">
+      <div class="batch-card-top">
+        <div><small>Chanson ${project.batch_index} sur ${project.batch_total}</small><h3>${escapeHtml(title)}</h3></div>
+        <span class="batch-status">${escapeHtml(status)}</span>
+      </div>
+      <p>${escapeHtml(project.message || 'En attente')}</p>
+      <div class="batch-progress"><span style="width:${progress}%"></span></div>
+      <div class="batch-actions">
+        ${project.output_url ? `<a class="batch-download" href="${escapeHtml(project.output_url)}" download>Télécharger le MP4 ↓</a>` : ''}
+        ${project.batch_status !== 'queued' ? `<a class="batch-open" href="/?project=${project.id}">Ouvrir le projet</a>` : ''}
+      </div>
+    </article>`;
+  }).join('');
 }
 
 async function loadProject() {
@@ -502,6 +647,27 @@ $('#renderButton').addEventListener('click', async () => {
 });
 
 $('#newProjectButton').addEventListener('click', () => { window.location.href = '/'; });
+$('#newBatchButton').addEventListener('click', () => { window.location.href = '/'; });
+
+async function restoreBatchFromUrl() {
+  const rawIds = new URLSearchParams(window.location.search).get('batch');
+  if (!rawIds) return false;
+  const ids = rawIds.split(',').map(value => value.trim()).filter(Boolean).slice(0, 20);
+  if (!ids.length) return false;
+  try {
+    state.batchProjects = await Promise.all(ids.map(id => api(`/api/projects/${id}`)));
+    welcomeView.classList.add('hidden');
+    projectView.classList.add('hidden');
+    batchView.classList.remove('hidden');
+    renderBatch();
+    if (!state.batchProjects.every(batchFinished)) startBatchPolling();
+    return true;
+  } catch (error) {
+    history.replaceState({}, '', '/');
+    toast(error.message);
+    return false;
+  }
+}
 
 async function restoreProjectFromUrl() {
   const projectId = new URLSearchParams(window.location.search).get('project');
@@ -520,4 +686,4 @@ async function restoreProjectFromUrl() {
 }
 
 checkEngine();
-restoreProjectFromUrl();
+restoreBatchFromUrl().then(restored => { if (!restored) restoreProjectFromUrl(); });
