@@ -168,15 +168,17 @@ async function loadRecentProjects() {
       const active = Boolean(project.pending_action) || ['queued', 'importing', 'processing', 'rendering'].includes(project.status);
       const status = project.output_url ? 'MP4 prêt'
         : active ? `${project.message || 'Traitement en cours'} · ${Number(project.progress || 0)}%`
-        : project.status === 'error' ? `Erreur · ${project.message || 'nouvelle tentative possible'}`
+        : project.status === 'error' ? (project.batch_id ? 'Import interrompu · ouvrir pour les détails' : 'Import interrompu · nouvelle tentative possible')
         : project.export_quality?.ready ? 'Prêt à exporter'
         : 'À vérifier avant export';
       return `<div class="active-batch-card recent-project-card">
-        <a href="/?project=${escapeHtml(project.id)}">
+        <a class="recent-project-main" href="/?project=${escapeHtml(project.id)}" title="${escapeHtml(project.message || project.title)}">
           <strong>${escapeHtml(project.title)}</strong>
           <small>${escapeHtml(status)}</small>
         </a>
-        ${project.status === 'error' && !project.batch_id ? `<button class="mini-button retry-project" data-project-id="${escapeHtml(project.id)}">Réessayer</button>` : '<span>Ouvrir →</span>'}
+        ${project.status === 'error' && !project.batch_id
+          ? `<button class="mini-button retry-project" data-project-id="${escapeHtml(project.id)}">Réessayer</button>`
+          : `<a class="recent-project-open" href="/?project=${escapeHtml(project.id)}">Ouvrir →</a>`}
       </div>`;
     }).join('');
   } catch (_) {

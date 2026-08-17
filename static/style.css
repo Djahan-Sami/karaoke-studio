@@ -115,16 +115,17 @@ input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shado
 .active-batches-heading strong { font-size: 14px; }
 .active-batches-heading small { color: var(--muted); font-size: 10px; }
 .active-batches-heading > span { padding: 5px 8px; color: var(--cyan); border-radius: 20px; background: rgba(88,224,219,.08); font-size: 10px; font-weight: 700; }
-.active-batches-list { display: grid; }
-.active-batch-card { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 14px 17px; color: var(--text); border-bottom: 1px solid rgba(255,255,255,.06); text-decoration: none; transition: .18s; }
+.active-batches-list { display: grid; grid-template-columns: minmax(0, 1fr); }
+.active-batch-card { width: 100%; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 14px 17px; color: var(--text); border-bottom: 1px solid rgba(255,255,255,.06); text-decoration: none; transition: .18s; }
 .active-batch-card:last-child { border-bottom: 0; }
 .active-batch-card:hover { background: rgba(88,224,219,.06); }
 .active-batch-card > div { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
 .active-batch-card strong { font-size: 12px; }
 .active-batch-card small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .active-batch-card > span { flex: 0 0 auto; color: var(--cyan); font-size: 11px; font-weight: 700; }
-.recent-project-card > a { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; color: var(--text); text-decoration: none; }
-.recent-project-card > a small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.recent-project-main { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; color: var(--text); text-decoration: none; }
+.recent-project-main small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.recent-project-open { flex: 0 0 auto; color: var(--cyan); font-size: 11px; font-weight: 700; text-decoration: none; }
 
 .batch-view { max-width: 900px; margin: 40px auto 0; }
 .batch-heading { display: grid; grid-template-columns: 150px 1fr 150px; align-items: start; margin-bottom: 22px; text-align: center; }
