@@ -1,8 +1,15 @@
 from __future__ import annotations
 
-from .pipeline import render_project
-from .store import read_project, write_project
+import threading
+
+from .pipeline import process_project, render_project
+from .store import list_batches, project_dir, read_batch, read_project, write_project
 from .url_import import import_youtube_source
+
+
+_PROCESSING_LOCK = threading.Lock()
+_ACTIVE_LOCK = threading.Lock()
+_ACTIVE_BATCHES: set[str] = set()
 
 
 def _update_waiting_projects(jobs: list[dict[str, str]], current_index: int) -> None:
@@ -29,7 +36,15 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
             write_project(project)
             _update_waiting_projects(jobs, index)
 
-            import_youtube_source(project_id, job["url"])
+            files = project.get("files") or {}
+            folder = project_dir(project_id)
+            if files.get("instrumental"):
+                project["status"] = "ready"
+                write_project(project)
+            elif files.get("source") and (folder / str(files["source"])).exists():
+                process_project(project_id)
+            else:
+                import_youtube_source(project_id, job["url"])
             project = read_project(project_id)
             if project.get("status") != "ready":
                 project["batch_status"] = "error"
@@ -63,3 +78,52 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
                 write_project(project)
             except FileNotFoundError:
                 pass
+
+
+def _pending_jobs(batch: dict) -> list[dict[str, str]]:
+    pending: list[dict[str, str]] = []
+    for job in batch.get("jobs") or []:
+        project_id = str(job.get("project_id") or "")
+        url = str(job.get("url") or "")
+        if not project_id or not url:
+            continue
+        try:
+            project = read_project(project_id)
+        except FileNotFoundError:
+            continue
+        if project.get("output_url"):
+            continue
+        if project.get("batch_status") in {"error", "needs_review", "completed"}:
+            continue
+        pending.append({"project_id": project_id, "url": url})
+    return pending
+
+
+def process_persisted_batch(batch_id: str) -> None:
+    with _ACTIVE_LOCK:
+        if batch_id in _ACTIVE_BATCHES:
+            return
+        _ACTIVE_BATCHES.add(batch_id)
+    try:
+        with _PROCESSING_LOCK:
+            batch = read_batch(batch_id)
+            pending = _pending_jobs(batch)
+            if pending:
+                process_youtube_batch(pending)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE_BATCHES.discard(batch_id)
+
+
+def resume_persisted_batches() -> None:
+    for batch in list_batches():
+        batch_id = str(batch.get("id") or "")
+        if not batch_id or not _pending_jobs(batch):
+            continue
+        worker = threading.Thread(
+            target=process_persisted_batch,
+            args=(batch_id,),
+            name=f"karaoke-batch-{batch_id[:8]}",
+            daemon=True,
+        )
+        worker.start()

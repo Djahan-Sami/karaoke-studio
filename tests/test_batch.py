@@ -39,3 +39,24 @@ def test_batch_continues_after_one_song_fails_and_exports_the_next(monkeypatch) 
     assert events == ["import:first", "import:second", "render:second"]
     assert projects["first"]["batch_status"] == "error"
     assert projects["second"]["batch_status"] == "completed"
+
+
+def test_persisted_batch_only_resumes_unfinished_projects(monkeypatch) -> None:
+    projects = {
+        "done": {"id": "done", "output_url": "/outputs/done.mp4", "batch_status": "completed"},
+        "waiting": {"id": "waiting", "batch_status": "queued"},
+    }
+    resumed: list[list[dict[str, str]]] = []
+    monkeypatch.setattr(batch, "read_batch", lambda _batch_id: {
+        "id": "saved-batch",
+        "jobs": [
+            {"project_id": "done", "url": "https://youtu.be/done"},
+            {"project_id": "waiting", "url": "https://youtu.be/waiting"},
+        ],
+    })
+    monkeypatch.setattr(batch, "read_project", lambda project_id: projects[project_id])
+    monkeypatch.setattr(batch, "process_youtube_batch", resumed.append)
+
+    batch.process_persisted_batch("saved-batch")
+
+    assert resumed == [[{"project_id": "waiting", "url": "https://youtu.be/waiting"}]]

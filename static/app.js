@@ -3,6 +3,7 @@ const state = {
   project: null,
   polling: null,
   batchProjects: [],
+  batchId: null,
   batchPolling: null,
   selectedVariant: 'clean',
   sourceMode: 'file',
@@ -57,7 +58,6 @@ function addUrlRow(values = {}) {
 }
 
 $('#addUrlRowButton').addEventListener('click', () => {
-  if (document.querySelectorAll('.url-song-row').length >= 20) return toast('La file est limitée à 20 chansons.');
   addUrlRow();
 });
 $('#urlQueue').addEventListener('click', event => {
@@ -172,9 +172,9 @@ uploadForm.addEventListener('submit', async event => {
         body: JSON.stringify(payload),
       });
       if (songs.length > 1) {
+        state.batchId = result.id;
         state.batchProjects = result.projects;
-        const ids = state.batchProjects.map(project => project.id).join(',');
-        history.replaceState({}, '', `/?batch=${ids}`);
+        history.replaceState({}, '', `/?batch=${state.batchId}`);
         welcomeView.classList.add('hidden');
         projectView.classList.add('hidden');
         batchView.classList.remove('hidden');
@@ -215,11 +215,16 @@ function startBatchPolling() {
 }
 
 async function loadBatchProjects() {
-  if (!state.batchProjects.length) return;
+  if (!state.batchId && !state.batchProjects.length) return;
   try {
-    state.batchProjects = await Promise.all(
-      state.batchProjects.map(project => api(`/api/projects/${project.id}`)),
-    );
+    if (state.batchId) {
+      const batch = await api(`/api/batches/${state.batchId}`);
+      state.batchProjects = batch.projects;
+    } else {
+      state.batchProjects = await Promise.all(
+        state.batchProjects.map(project => api(`/api/projects/${project.id}`)),
+      );
+    }
     renderBatch();
     if (state.batchProjects.every(batchFinished)) clearInterval(state.batchPolling);
   } catch (error) { toast(error.message); }
@@ -650,12 +655,18 @@ $('#newProjectButton').addEventListener('click', () => { window.location.href = 
 $('#newBatchButton').addEventListener('click', () => { window.location.href = '/'; });
 
 async function restoreBatchFromUrl() {
-  const rawIds = new URLSearchParams(window.location.search).get('batch');
-  if (!rawIds) return false;
-  const ids = rawIds.split(',').map(value => value.trim()).filter(Boolean).slice(0, 20);
-  if (!ids.length) return false;
+  const batchId = new URLSearchParams(window.location.search).get('batch')?.trim();
+  if (!batchId) return false;
   try {
-    state.batchProjects = await Promise.all(ids.map(id => api(`/api/projects/${id}`)));
+    if (batchId.includes(',')) {
+      const legacyIds = batchId.split(',').map(value => value.trim()).filter(Boolean);
+      state.batchProjects = await Promise.all(legacyIds.map(id => api(`/api/projects/${id}`)));
+      state.batchId = null;
+    } else {
+      const batch = await api(`/api/batches/${batchId}`);
+      state.batchId = batch.id;
+      state.batchProjects = batch.projects;
+    }
     welcomeView.classList.add('hidden');
     projectView.classList.add('hidden');
     batchView.classList.remove('hidden');

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
@@ -9,16 +10,33 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .batch import process_youtube_batch
+from .batch import process_persisted_batch, resume_persisted_batches
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
-from .store import OUTPUTS_DIR, PROJECTS_DIR, ROOT, now_iso, project_dir, public_project, read_project, write_project
+from .store import (
+    OUTPUTS_DIR,
+    PROJECTS_DIR,
+    ROOT,
+    now_iso,
+    project_dir,
+    public_project,
+    read_batch,
+    read_project,
+    write_batch,
+    write_project,
+)
 from .url_import import import_youtube_source, validate_youtube_url
 
 
 ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"}
 MAX_UPLOAD_SIZE = 250 * 1024 * 1024
 
-app = FastAPI(title="Karaoké Studio", version="0.1.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    resume_persisted_batches()
+    yield
+
+
+app = FastAPI(title="Karaoké Studio", version="0.1.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.mount("/media", StaticFiles(directory=PROJECTS_DIR), name="media")
 app.mount("/outputs", StaticFiles(directory=OUTPUTS_DIR), name="outputs")
@@ -186,8 +204,8 @@ def create_projects_from_urls(payload: UrlBatchPayload, background_tasks: Backgr
         raise HTTPException(400, "Confirmez que vous êtes autorisé à télécharger et traiter ces contenus.")
     if payload.language not in {"auto", "fr", "en", "es", "de", "it"}:
         raise HTTPException(422, "Langue non prise en charge.")
-    if not 2 <= len(payload.songs) <= 20:
-        raise HTTPException(422, "Ajoutez entre 2 et 20 chansons à la file.")
+    if len(payload.songs) < 2:
+        raise HTTPException(422, "Ajoutez au moins 2 chansons à la file.")
 
     validated: list[tuple[UrlSongPayload, str]] = []
     seen: set[str] = set()
@@ -227,11 +245,39 @@ def create_projects_from_urls(payload: UrlBatchPayload, background_tasks: Backgr
         projects.append(project)
         jobs.append({"project_id": project["id"], "url": url})
 
-    background_tasks.add_task(process_youtube_batch, jobs)
-    return {
-        "batch_id": batch_id,
-        "projects": [public_project(project) for project in projects],
+    batch = {
+        "id": batch_id,
+        "project_ids": [project["id"] for project in projects],
+        "jobs": jobs,
+        "language": payload.language,
+        "created_at": now_iso(),
     }
+    write_batch(batch)
+    background_tasks.add_task(process_persisted_batch, batch_id)
+    return public_batch(batch)
+
+
+def public_batch(batch: dict) -> dict:
+    projects = []
+    for project_id in batch.get("project_ids") or []:
+        try:
+            projects.append(public_project(read_project(str(project_id))))
+        except FileNotFoundError:
+            continue
+    return {
+        "id": batch["id"],
+        "created_at": batch.get("created_at"),
+        "updated_at": batch.get("updated_at"),
+        "projects": projects,
+    }
+
+
+@app.get("/api/batches/{batch_id}")
+def get_batch(batch_id: str) -> dict:
+    try:
+        return public_batch(read_batch(batch_id))
+    except FileNotFoundError:
+        raise HTTPException(404, "File d’attente introuvable.") from None
 
 
 @app.get("/api/projects/{project_id}")

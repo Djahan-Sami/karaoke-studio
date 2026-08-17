@@ -11,8 +11,10 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS_DIR = Path(os.getenv("KARAOKE_PROJECTS_DIR", ROOT / "work" / "projects"))
 OUTPUTS_DIR = Path(os.getenv("KARAOKE_OUTPUTS_DIR", ROOT / "outputs"))
+BATCHES_DIR = Path(os.getenv("KARAOKE_BATCHES_DIR", PROJECTS_DIR.parent / "batches"))
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+BATCHES_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def now_iso() -> str:
@@ -47,6 +49,40 @@ def write_project(project: dict[str, Any]) -> None:
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def batch_file(batch_id: str) -> Path:
+    return BATCHES_DIR / f"{batch_id}.json"
+
+
+def read_batch(batch_id: str) -> dict[str, Any]:
+    path = batch_file(batch_id)
+    if not path.exists():
+        raise FileNotFoundError(batch_id)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_batch(batch: dict[str, Any]) -> None:
+    batch["updated_at"] = now_iso()
+    target = batch_file(batch["id"])
+    fd, temporary = tempfile.mkstemp(prefix="batch-", suffix=".json", dir=BATCHES_DIR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(batch, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, target)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def list_batches() -> list[dict[str, Any]]:
+    batches: list[dict[str, Any]] = []
+    for path in BATCHES_DIR.glob("*.json"):
+        try:
+            batches.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return batches
 
 
 def public_project(project: dict[str, Any]) -> dict[str, Any]:

@@ -81,9 +81,12 @@ def test_url_import_saves_manual_title_and_artist_as_lyrics_identity(tmp_path, m
 
 
 def test_batch_import_creates_one_queued_project_per_song(tmp_path, monkeypatch) -> None:
-    saved: list[dict] = []
+    saved: dict[str, dict] = {}
+    saved_batch: dict = {}
     monkeypatch.setattr("app.main.project_dir", lambda project_id: tmp_path / project_id)
-    monkeypatch.setattr("app.main.write_project", lambda project: saved.append(dict(project)))
+    monkeypatch.setattr("app.main.write_project", lambda project: saved.update({project["id"]: dict(project)}))
+    monkeypatch.setattr("app.main.read_project", lambda project_id: saved[project_id])
+    monkeypatch.setattr("app.main.write_batch", lambda batch: saved_batch.update(batch))
     background = BackgroundTasks()
 
     result = create_projects_from_urls(
@@ -102,6 +105,8 @@ def test_batch_import_creates_one_queued_project_per_song(tmp_path, monkeypatch)
     assert [project["queue_position"] for project in result["projects"]] == [1, 2]
     assert all(project["auto_render"] for project in result["projects"])
     assert result["projects"][0]["lyrics_identity"]["artist"] == "Artiste A"
+    assert result["id"] == saved_batch["id"]
+    assert saved_batch["project_ids"] == [project["id"] for project in result["projects"]]
     assert len(background.tasks) == 1
 
 
