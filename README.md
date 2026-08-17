@@ -25,8 +25,9 @@ The project was designed as a practical experiment around music source separatio
 - Align trusted lyrics globally against both the isolated vocals and original mix.
 - Apply reliable live/remix timings while clearly flagging uncertain lines for review.
 - Correct text and timings in a browser-based editor.
-- Preview and export smooth word-by-word karaoke highlighting with a two-second upcoming-line cue.
-- Export MP4 video plus SRT and ASS subtitles.
+- Preview and export smooth word-by-word highlighting in stable pages of up to three phrases; lines never move when they become active.
+- Show fewer phrases automatically when long text needs additional rows, with a two-second preparation cue.
+- Export the MP4, instrumental, isolated vocals, and SRT/ASS subtitles.
 - Run locally without uploading songs to a third-party service.
 
 ## How it works

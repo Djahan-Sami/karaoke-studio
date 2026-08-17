@@ -8,9 +8,11 @@ from .timing import estimate_final_word_duration
 
 CUE_LEAD_SECONDS = 2.0
 MAX_VIDEO_LINE_CHARS = 44
-CURRENT_POSITION = r"{\an5\pos(640,300)}"
-NEXT_POSITION = r"{\an5\pos(640,430)}"
-LATER_POSITION = r"{\an5\pos(640,540)}"
+MAX_PAGE_PHRASES = 3
+MAX_PAGE_ROWS = 3
+ASS_LINE_HEIGHT = 58
+ASS_PHRASE_GAP = 24
+ASS_SCREEN_CENTER_Y = 360
 
 
 def _srt_time(seconds: float) -> str:
@@ -33,14 +35,48 @@ def _ass_escape(text: str) -> str:
     return text.replace("\\", r"\\").replace("{", r"\{").replace("}", r"\}")
 
 
-def _wrapped_ass_text(text: str) -> str:
-    lines = textwrap.wrap(
+def _wrapped_text_lines(text: str) -> list[str]:
+    return textwrap.wrap(
         text.strip(),
         width=MAX_VIDEO_LINE_CHARS,
         break_long_words=False,
         break_on_hyphens=False,
     ) or [""]
-    return r"\N".join(_ass_escape(line) for line in lines)
+
+
+def _wrapped_ass_text(text: str) -> str:
+    return r"\N".join(_ass_escape(line) for line in _wrapped_text_lines(text))
+
+
+def _karaoke_pages(cues: list[dict]) -> list[list[tuple[dict, int]]]:
+    pages: list[list[tuple[dict, int]]] = []
+    current: list[tuple[dict, int]] = []
+    current_rows = 0
+    for cue in cues:
+        rows = len(_wrapped_text_lines(str(cue.get("text", ""))))
+        if current and (
+            len(current) >= MAX_PAGE_PHRASES
+            or current_rows + rows > MAX_PAGE_ROWS
+        ):
+            pages.append(current)
+            current = []
+            current_rows = 0
+        current.append((cue, rows))
+        current_rows += rows
+    if current:
+        pages.append(current)
+    return pages
+
+
+def _page_positions(page: list[tuple[dict, int]]) -> list[int]:
+    heights = [rows * ASS_LINE_HEIGHT for _, rows in page]
+    total_height = sum(heights) + ASS_PHRASE_GAP * max(0, len(page) - 1)
+    cursor = ASS_SCREEN_CENTER_Y - total_height / 2
+    positions: list[int] = []
+    for height in heights:
+        positions.append(round(cursor + height / 2))
+        cursor += height + ASS_PHRASE_GAP
+    return positions
 
 
 def _karaoke_text(line: dict, start: float, end: float) -> str:
@@ -95,32 +131,37 @@ def write_subtitles(folder: Path, lines: list[dict]) -> tuple[Path, Path]:
             f"{index}\n{_srt_time(start)} --> {_srt_time(end)}\n{text}\n"
         )
 
-        cue_start = max(0, start - CUE_LEAD_SECONDS)
-        previous_end = (
-            float(cues[cue_index - 1].get("end", 0))
-            if cue_index > 0
+    pages = _karaoke_pages(cues)
+    page_starts: list[float] = []
+    for page_index, page in enumerate(pages):
+        first_start = float(page[0][0].get("start", 0))
+        previous_page_end = (
+            float(pages[page_index - 1][-1][0].get("end", 0))
+            if page_index > 0
             else 0
         )
-        preview_start = max(cue_start, previous_end)
-        wrapped_text = _wrapped_ass_text(text)
-        if start - preview_start >= 0.05:
+        page_starts.append(max(0, first_start - CUE_LEAD_SECONDS, previous_page_end))
+
+    for page_index, page in enumerate(pages):
+        page_start = page_starts[page_index]
+        last_line = page[-1][0]
+        last_end = float(last_line.get("end", float(last_line.get("start", 0)) + 2))
+        page_end = page_starts[page_index + 1] if page_index + 1 < len(pages) else last_end + 1
+        for (line, _rows), y_position in zip(page, _page_positions(page)):
+            start = float(line.get("start", 0))
+            end = max(start + 0.1, float(line.get("end", start + 2)))
+            position = rf"{{\an5\pos(640,{y_position})}}"
+            wrapped_text = _wrapped_ass_text(str(line.get("text", "")).strip())
             events.append(
-                f"Dialogue: 0,{_ass_time(preview_start)},{_ass_time(start)},PreviewCurrent,,0,0,0,,{CURRENT_POSITION}{wrapped_text}"
+                f"Dialogue: 0,{_ass_time(page_start)},{_ass_time(page_end)},KaraokeIdle,,0,0,0,,{position}{wrapped_text}"
             )
-        karaoke_text = _karaoke_text(line, start, end)
-        events.append(
-            f"Dialogue: 2,{_ass_time(start)},{_ass_time(end)},KaraokeCurrent,,0,0,0,,{CURRENT_POSITION}{karaoke_text}"
-        )
-        for offset, (style, position) in enumerate(
-            (("Upcoming1", NEXT_POSITION), ("Upcoming2", LATER_POSITION)),
-            start=1,
-        ):
-            if cue_index + offset >= len(cues):
-                continue
-            upcoming = str(cues[cue_index + offset].get("text", "")).strip()
             events.append(
-                f"Dialogue: 1,{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,,{position}{_wrapped_ass_text(upcoming)}"
+                f"Dialogue: 2,{_ass_time(start)},{_ass_time(end)},KaraokeActive,,0,0,0,,{position}{_karaoke_text(line, start, end)}"
             )
+            if page_end - end >= 0.05:
+                events.append(
+                    f"Dialogue: 1,{_ass_time(end)},{_ass_time(page_end)},KaraokeDone,,0,0,0,,{position}{wrapped_text}"
+                )
 
     srt_path.write_text("\n".join(srt_blocks), encoding="utf-8")
     header = """[Script Info]
@@ -132,10 +173,9 @@ Collisions: Normal
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: KaraokeCurrent,Arial,50,&H005ED7FF,&H00FFFFFF,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,100,100,0,1
-Style: PreviewCurrent,Arial,50,&H00A89083,&H00A89083,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,100,100,0,1
-Style: Upcoming1,Arial,40,&H00B6ADA7,&H00B6ADA7,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,5,120,120,0,1
-Style: Upcoming2,Arial,34,&H008E8783,&H008E8783,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,2,1,5,140,140,0,1
+Style: KaraokeIdle,Arial,44,&H00A8A19D,&H00A8A19D,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,110,110,0,1
+Style: KaraokeActive,Arial,44,&H005ED7FF,&H00FFFFFF,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,110,110,0,1
+Style: KaraokeDone,Arial,44,&H006BAFC7,&H006BAFC7,&H0010182A,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,110,110,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

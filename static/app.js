@@ -640,33 +640,89 @@ function startKaraokeAnimation() {
 audio.addEventListener('play', startKaraokeAnimation);
 audio.addEventListener('pause', stopKaraokeAnimation);
 audio.addEventListener('ended', stopKaraokeAnimation);
+function karaokeWrappedRows(text, width = 44) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return 1;
+  let rows = 1;
+  let characters = 0;
+  words.forEach(word => {
+    const required = word.length + (characters ? 1 : 0);
+    if (characters && characters + required > width) {
+      rows += 1;
+      characters = word.length;
+    } else characters += required;
+  });
+  return rows;
+}
+
+function buildKaraokePages(lines) {
+  const pages = [];
+  let entries = [];
+  let rows = 0;
+  lines.forEach((line, index) => {
+    if (!String(line.text || '').trim()) return;
+    const lineRows = karaokeWrappedRows(line.text);
+    if (entries.length && (entries.length >= 3 || rows + lineRows > 3)) {
+      pages.push({ entries });
+      entries = [];
+      rows = 0;
+    }
+    entries.push({ line, index });
+    rows += lineRows;
+  });
+  if (entries.length) pages.push({ entries });
+  pages.forEach((page, index) => {
+    const firstStart = Number(page.entries[0].line.start || 0);
+    const previousEnd = index
+      ? Number(pages[index - 1].entries.at(-1).line.end || 0)
+      : 0;
+    page.start = Math.max(0, firstStart - 2, previousEnd);
+  });
+  pages.forEach((page, index) => {
+    const last = page.entries.at(-1).line;
+    page.end = pages[index + 1]?.start ?? Number(last.end || last.start || 0) + 1;
+  });
+  return pages;
+}
+
 function updateKaraoke() {
   const lines = state.project?.lyrics || [];
   const time = audio.currentTime;
-  const index = lines.findIndex(line => time >= line.start && time < line.end);
-  const currentIndex = index >= 0 ? index : lines.findLastIndex(line => line.start <= time);
-  const current = lines[currentIndex];
-  const next = lines[currentIndex + 1];
-  $('#previousLine').textContent = lines[currentIndex - 1]?.text || '';
-  const nextLine = $('#nextLine');
-  nextLine.textContent = next?.text || '';
-  const secondsUntilNext = next ? Number(next.start) - time : Infinity;
-  const cueProgress = Math.max(0, Math.min(1, 1 - secondsUntilNext / 2));
-  nextLine.classList.toggle('cueing', secondsUntilNext >= 0 && secondsUntilNext <= 2);
-  nextLine.style.setProperty('--cue-progress', `${cueProgress * 100}%`);
-  if (current) {
-    if (current.words?.length) {
-      $('#currentLine').innerHTML = current.words.map(word => {
+  const activeIndex = lines.findIndex(line => time >= Number(line.start) && time < Number(line.end));
+  const page = buildKaraokePages(lines).find(item => time >= item.start && time < item.end);
+  const slots = [...document.querySelectorAll('.karaoke-slot')];
+  slots.forEach((slot, slotIndex) => {
+    const entry = page?.entries[slotIndex];
+    slot.className = 'lyric karaoke-slot';
+    slot.style.removeProperty('--cue-progress');
+    if (!entry) {
+      slot.classList.add('hidden');
+      slot.textContent = slotIndex === 0 && !lines.length ? 'Ajoutez des paroles pour commencer' : '';
+      return;
+    }
+    const { line } = entry;
+    const start = Number(line.start);
+    const end = Number(line.end);
+    const active = time >= start && time < end;
+    const done = time >= end;
+    slot.classList.toggle('active', active);
+    slot.classList.toggle('done', done);
+    if (active && line.words?.length) {
+      slot.innerHTML = line.words.map(word => {
         const progress = Math.max(0, Math.min(1, (time - Number(word.start)) / Math.max(.03, Number(word.end) - Number(word.start))));
         return `<span class="word" style="--word-progress:${progress * 100}%">${escapeHtml(word.text)}</span>`;
       }).join(' ');
-    } else {
-      const progress = Math.max(0, Math.min(1, (time - current.start) / Math.max(.1, current.end - current.start)));
-      $('#currentLine').innerHTML = `<span style="background:linear-gradient(90deg,var(--yellow) ${progress * 100}%,#e4e7ef ${progress * 100}%);background-clip:text;-webkit-background-clip:text;color:transparent">${escapeHtml(current.text)}</span>`;
-    }
-  } else $('#currentLine').textContent = lines.length ? '♪ ♪ ♪' : 'Ajoutez des paroles pour commencer';
+    } else if (active) {
+      const progress = Math.max(0, Math.min(1, (time - start) / Math.max(.1, end - start)));
+      slot.innerHTML = `<span class="word" style="--word-progress:${progress * 100}%">${escapeHtml(line.text)}</span>`;
+    } else slot.textContent = line.text;
+    const secondsUntilStart = start - time;
+    const cueProgress = Math.max(0, Math.min(1, 1 - secondsUntilStart / 2));
+    slot.classList.toggle('cueing', secondsUntilStart >= 0 && secondsUntilStart <= 2);
+    slot.style.setProperty('--cue-progress', `${cueProgress * 100}%`);
+  });
   $('#timeDisplay').textContent = `${formatTime(time)} / ${formatTime(audio.duration)}`;
-  document.querySelectorAll('.lyric-row').forEach((row, rowIndex) => row.classList.toggle('active', rowIndex === currentIndex));
+  document.querySelectorAll('.lyric-row').forEach((row, rowIndex) => row.classList.toggle('active', rowIndex === activeIndex));
 }
 
 $('#renderButton').addEventListener('click', async () => {

@@ -23,13 +23,14 @@ def test_writes_srt_and_karaoke_ass(tmp_path) -> None:
     assert "Bonjour le monde" in srt
     assert r"{\kf85}Bonjour" in ass
     assert r"{\kf83}monde" in ass
-    assert "Dialogue: 0,0:00:00.00,0:00:01.25,PreviewCurrent" in ass
-    assert "Dialogue: 2,0:00:01.25,0:00:03.50,KaraokeCurrent" in ass
-    assert "Style: KaraokeCurrent" in ass
-    assert "Style: Upcoming1" in ass
+    assert r"Dialogue: 0,0:00:00.00,0:00:04.50,KaraokeIdle,,0,0,0,,{\an5\pos(640,360)}Bonjour le monde" in ass
+    assert r"Dialogue: 2,0:00:01.25,0:00:03.50,KaraokeActive,,0,0,0,,{\an5\pos(640,360)}" in ass
+    assert r"Dialogue: 1,0:00:03.50,0:00:04.50,KaraokeDone,,0,0,0,,{\an5\pos(640,360)}Bonjour le monde" in ass
+    assert "Style: KaraokeActive" in ass
+    assert "Style: KaraokeIdle" in ass
 
 
-def test_karaoke_ass_preserves_silence_and_previews_next_line(tmp_path) -> None:
+def test_karaoke_ass_preserves_silence_without_moving_lines(tmp_path) -> None:
     lines = [
         {
             "text": "Première ligne",
@@ -47,12 +48,15 @@ def test_karaoke_ass_preserves_silence_and_previews_next_line(tmp_path) -> None:
     ass = ass_path.read_text(encoding="utf-8-sig")
 
     assert r"{\k25}\h{\kf65}Première{\k10} {\kf50}ligne" in ass
-    assert r"Dialogue: 1,0:00:03.00,0:00:04.50,Upcoming1,,0,0,0,,{\an5\pos(640,430)}Deuxième ligne" in ass
-    assert "Dialogue: 0,0:00:04.50,0:00:05.00,PreviewCurrent" in ass
-    assert r"Dialogue: 2,0:00:05.00,0:00:07.00,KaraokeCurrent,,0,0,0,,{\an5\pos(640,300)}{\kf200}Deuxième ligne" in ass
+    assert r"Dialogue: 0,0:00:01.00,0:00:08.00,KaraokeIdle,,0,0,0,,{\an5\pos(640,319)}Première ligne" in ass
+    assert r"Dialogue: 0,0:00:01.00,0:00:08.00,KaraokeIdle,,0,0,0,,{\an5\pos(640,401)}Deuxième ligne" in ass
+    assert r"Dialogue: 2,0:00:05.00,0:00:07.00,KaraokeActive,,0,0,0,,{\an5\pos(640,401)}{\kf200}Deuxième ligne" in ass
+    assert "Deuxième ligne" not in "\n".join(
+        line for line in ass.splitlines() if r"\pos(640,319)" in line
+    )
 
 
-def test_karaoke_ass_shows_three_wrapped_phrases(tmp_path) -> None:
+def test_karaoke_ass_reduces_page_size_for_wrapped_phrases(tmp_path) -> None:
     long_text = (
         "Cette phrase est volontairement beaucoup trop longue "
         "pour tenir sur une seule ligne sans être coupée"
@@ -72,9 +76,9 @@ def test_karaoke_ass_shows_three_wrapped_phrases(tmp_path) -> None:
     _, ass_path = write_subtitles(tmp_path, lines)
     ass = ass_path.read_text(encoding="utf-8-sig")
 
-    assert r"{\an5\pos(640,300)}" in ass
-    assert r"{\an5\pos(640,430)}Deuxième phrase prête" in ass
-    assert r"{\an5\pos(640,540)}Troisième phrase visible" in ass
+    assert rf"{{\an5\pos(640,360)}}{long_text.split()[0]}" in ass
+    assert r"{\an5\pos(640,319)}Deuxième phrase prête" in ass
+    assert r"{\an5\pos(640,401)}Troisième phrase visible" in ass
     assert r"\N" in ass
 
 
@@ -90,5 +94,27 @@ def test_karaoke_ass_wraps_a_long_line_without_word_timings(tmp_path) -> None:
     )
     ass = ass_path.read_text(encoding="utf-8-sig")
 
-    assert r"KaraokeCurrent,,0,0,0,,{\an5\pos(640,300)}{\kf400}Même sans timing mot à mot" in ass
+    assert r"KaraokeActive,,0,0,0,,{\an5\pos(640,360)}{\kf400}Même sans timing mot à mot" in ass
     assert r"\N" in ass
+
+
+def test_three_short_phrases_keep_three_fixed_positions(tmp_path) -> None:
+    lines = [
+        {"text": "Première", "start": 2.0, "end": 3.0, "words": []},
+        {"text": "Deuxième", "start": 3.2, "end": 4.2, "words": []},
+        {"text": "Troisième", "start": 4.4, "end": 5.4, "words": []},
+    ]
+
+    _, ass_path = write_subtitles(tmp_path, lines)
+    ass = ass_path.read_text(encoding="utf-8-sig")
+
+    assert r"{\an5\pos(640,278)}Première" in ass
+    assert r"{\an5\pos(640,360)}Deuxième" in ass
+    assert r"{\an5\pos(640,442)}Troisième" in ass
+    for text, position in (("Première", "278"), ("Deuxième", "360"), ("Troisième", "442")):
+        positions = {
+            line.split(r"\pos(640,", 1)[1].split(")", 1)[0]
+            for line in ass.splitlines()
+            if text in line and r"\pos(640," in line
+        }
+        assert positions == {position}

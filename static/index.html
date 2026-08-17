@@ -149,9 +149,11 @@
           </div>
           <div class="karaoke-screen">
             <div class="screen-glow"></div>
-            <div id="previousLine" class="lyric previous"></div>
-            <div id="currentLine" class="lyric current">Ajoutez des paroles pour commencer</div>
-            <div id="nextLine" class="lyric next"></div>
+            <div id="karaokePage" class="karaoke-page">
+              <div class="lyric karaoke-slot">Ajoutez des paroles pour commencer</div>
+              <div class="lyric karaoke-slot hidden"></div>
+              <div class="lyric karaoke-slot hidden"></div>
+            </div>
           </div>
           <audio id="karaokeAudio" controls></audio>
           <div class="stem-links">
@@ -216,6 +218,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=18" defer></script>
+  <script src="/static/app.js?v=19" defer></script>
 </body>
 </html>

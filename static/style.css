@@ -185,15 +185,15 @@ input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shado
 .fidelity-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 16px 12px; padding: 10px 12px; border-radius: 10px; color: #9da7bd; background: rgba(130,115,255,.08); font-size: 11px; }
 .mini-button { flex: 0 0 auto; padding: 7px 10px; color: white; border: 1px solid rgba(130,115,255,.32); border-radius: 8px; background: rgba(130,115,255,.18); cursor: pointer; font-size: 10px; font-weight: 700; }
 .mini-button:disabled { opacity: .55; cursor: wait; }
-.karaoke-screen { position: relative; min-height: 330px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; overflow: hidden; padding: 45px 30px; text-align: center; background: radial-gradient(circle at 50% 85%, rgba(130,115,255,.22), transparent 48%), linear-gradient(160deg, #0b1328, #080b15); }
+.karaoke-screen { position: relative; min-height: 330px; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 38px 30px; text-align: center; background: radial-gradient(circle at 50% 85%, rgba(130,115,255,.22), transparent 48%), linear-gradient(160deg, #0b1328, #080b15); }
 .screen-glow { position: absolute; width: 270px; height: 120px; bottom: -80px; border-radius: 50%; background: var(--purple); filter: blur(80px); opacity: .65; }
-.lyric { position: relative; z-index: 1; transition: .25s; }
-.lyric.previous, .lyric.next { color: #616b83; font-size: 17px; }
-.lyric.current { color: white; font-family: "Manrope", sans-serif; font-size: clamp(24px, 3vw, 36px); font-weight: 800; text-shadow: 0 4px 25px #000; }
-.lyric.current .word { color: transparent; background: linear-gradient(90deg, var(--yellow) var(--word-progress, 0%), #e4e7ef var(--word-progress, 0%)); background-clip: text; -webkit-background-clip: text; }
-.lyric.next::after { content: ""; position: absolute; left: 50%; bottom: -9px; width: min(190px, 50%); height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--cyan) var(--cue-progress, 0%), rgba(255,255,255,.12) var(--cue-progress, 0%)); opacity: 0; transform: translateX(-50%); transition: opacity .18s; }
-.lyric.next.cueing { color: #9ca8bd; }
-.lyric.next.cueing::after { opacity: 1; }
+.karaoke-page { position: relative; z-index: 1; width: min(94%, 920px); min-height: 245px; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 20px; }
+.lyric.karaoke-slot { position: relative; color: #8d96aa; font-family: "Manrope", sans-serif; font-size: clamp(20px, 2.6vw, 32px); font-weight: 800; line-height: 1.25; text-shadow: 0 4px 25px #000; overflow-wrap: normal; }
+.lyric.karaoke-slot.active { color: #e4e7ef; }
+.lyric.karaoke-slot.done { color: #d3bd72; }
+.lyric.karaoke-slot .word { color: transparent; background: linear-gradient(90deg, var(--yellow) var(--word-progress, 0%), #e4e7ef var(--word-progress, 0%)); background-clip: text; -webkit-background-clip: text; }
+.lyric.karaoke-slot::after { content: ""; position: absolute; left: 50%; bottom: -8px; width: min(190px, 50%); height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--cyan) var(--cue-progress, 0%), rgba(255,255,255,.12) var(--cue-progress, 0%)); opacity: 0; transform: translateX(-50%); }
+.lyric.karaoke-slot.cueing::after { opacity: 1; }
 audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .stem-links { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 16px; }
 .stem-links a { color: var(--cyan); text-decoration: none; padding: 8px 10px; border-radius: 8px; background: rgba(88,224,219,.07); font-size: 12px; }
