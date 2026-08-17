@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -89,6 +89,13 @@
           <span id="activeBatchCount"></span>
         </div>
         <div id="activeBatchesList" class="active-batches-list"></div>
+      </div>
+      <div id="recentProjectsPanel" class="active-batches-panel hidden">
+        <div class="active-batches-heading">
+          <div><strong>Mes projets récents</strong><small>Projets terminés, à vérifier ou interrompus sur cet ordinateur.</small></div>
+          <span id="recentProjectCount"></span>
+        </div>
+        <div id="recentProjectsList" class="active-batches-list"></div>
       </div>
     </section>
 
@@ -186,7 +193,10 @@
             <strong>Ces paroles ne semblent pas correspondre entièrement à l’enregistrement.</strong>
             <p id="timingReviewSummary"></p>
             <ul id="timingReviewLines"></ul>
-            <button id="reviewLyricsButton" class="secondary-button">Corriger les lignes signalées</button>
+            <div class="timing-review-actions">
+              <button id="reviewLyricsButton" class="secondary-button">Corriger les lignes signalées</button>
+              <button id="validateTimingsButton" class="ghost-button">J’ai écouté et validé les timings</button>
+            </div>
           </div>
           <div id="pasteMatchBox" class="paste-match-box hidden">
             <div class="paste-match-intro">
@@ -218,6 +228,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=19" defer></script>
+  <script src="/static/app.js?v=20" defer></script>
 </body>
 </html>

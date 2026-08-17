@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 import re
 import unicodedata
@@ -219,7 +220,7 @@ def select_monotonic_candidates(
         for total, previous_end, choices in beam:
             expanded.append((total - 0.03, previous_end, choices + [None]))
             for candidate in candidates:
-                if float(candidate["start"]) < previous_end - 0.08:
+                if float(candidate["start"]) < previous_end + 0.02:
                     continue
                 score = float(candidate.get("score") or 0) - 0.32
                 if line_index < len(coarse_lines):
@@ -350,6 +351,78 @@ def _merge_audio_candidates(
     return sorted(merged, key=lambda candidate: candidate["start"])
 
 
+def _place_unresolved_runs(
+    aligned: list[dict[str, Any]],
+    selected: list[dict[str, Any] | None],
+) -> None:
+    """Give unresolved lines an editable, monotonic placeholder interval.
+
+    The interval is never presented as reliable and contains no word timings.
+    It only prevents stale catalogue/ASR hints from jumping backwards in time.
+    """
+    index = 0
+    while index < len(selected):
+        if selected[index] is not None:
+            index += 1
+            continue
+        run_start = index
+        while index < len(selected) and selected[index] is None:
+            index += 1
+        run_end = index
+        left = float(aligned[run_start - 1].get("end") or 0) + 0.03 if run_start else 0.0
+        if run_end < len(aligned) and selected[run_end] is not None:
+            right = float(aligned[run_end].get("start") or left)
+        else:
+            right = max(
+                float(aligned[item].get("end") or 0)
+                for item in range(run_start, run_end)
+            )
+        count = run_end - run_start
+        available = right - left
+        if available < count * 0.3:
+            continue
+        weights = [max(1, len(_display_words(str(aligned[item].get("text") or "")))) for item in range(run_start, run_end)]
+        usable = max(count * 0.27, available - 0.03 * count)
+        cursor = left
+        for item, weight in zip(range(run_start, run_end), weights, strict=True):
+            duration = usable * weight / sum(weights)
+            aligned[item]["start"] = round(cursor, 3)
+            aligned[item]["end"] = round(min(right - 0.03, cursor + duration), 3)
+            aligned[item]["words"] = []
+            cursor = float(aligned[item]["end"]) + 0.03
+
+
+def _tighten_aligned_word_boundaries(aligned: list[dict[str, Any]]) -> None:
+    """Remove blank-frame tails without crossing a word or line onset."""
+    for index, line in enumerate(aligned):
+        if not line.get("words") or line.get("timing_status") == "unreliable":
+            continue
+        words = line["words"]
+        for word_index, word in enumerate(words):
+            if word_index + 1 == len(words):
+                natural_end = float(word["start"]) + estimate_final_word_duration(words)
+                following_start = next(
+                    (
+                        float(following["start"])
+                        for following in aligned[index + 1 :]
+                        if following.get("timing_status") != "unreliable"
+                        and float(following.get("start") or 0) > float(word["start"]) + 0.08
+                    ),
+                    None,
+                )
+                if following_start is not None:
+                    natural_end = min(natural_end, following_start - 0.03)
+                word["end"] = round(max(float(word["start"]) + 0.08, natural_end), 3)
+                continue
+            boundary = float(words[word_index + 1]["start"]) - 0.02
+            cap = float(word["start"]) + 2.5
+            natural_end = min(cap, max(float(word["end"]), float(word["start"]) + 0.1))
+            word["end"] = round(
+                max(float(word["start"]) + 0.06, min(natural_end, boundary, cap)), 3
+            )
+        line["end"] = round(max(float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
+
+
 def global_force_align_lyrics(
     lines: list[dict[str, Any]],
     audio_paths: list[Path],
@@ -383,6 +456,12 @@ def global_force_align_lyrics(
             audio = torch.from_numpy(whisperx.load_audio(str(audio_path)))
             emissions, times = _extract_emissions(model, metadata["type"], audio, device)
             _save_emission_cache(audio_path, language, emissions, times, dictionary)
+            del audio
+            model = None
+            metadata = None
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
         blank_id = next((value for key, value in dictionary.items() if key in {"[pad]", "<pad>", "-"}), 0)
         candidates_for_text: dict[str, list[dict[str, Any]]] = {}
         audio_candidates: list[list[dict[str, Any]]] = []
@@ -428,24 +507,12 @@ def global_force_align_lyrics(
             "timing_issues": [] if candidate.get("agreement") is not None else ["Une seule piste audio confirme ce passage"],
         })
 
+    _place_unresolved_runs(aligned, selected)
+
     # CTC blank frames are useful for locating phoneme attacks but must not be
     # interpreted as sung-word duration. Extend each word only toward the next
     # onset, with a cap for actual instrumental gaps.
-    for index, line in enumerate(aligned):
-        if not line.get("words") or line.get("timing_status") == "unreliable":
-            continue
-        words = line["words"]
-        for word_index, word in enumerate(words):
-            if word_index + 1 == len(words):
-                word["end"] = round(
-                    float(word["start"]) + estimate_final_word_duration(words), 3
-                )
-                continue
-            boundary = float(words[word_index + 1]["start"]) - 0.02
-            cap = float(word["start"]) + 2.5
-            natural_end = min(cap, max(float(word["end"]), float(word["start"]) + 0.1))
-            word["end"] = round(min(cap, max(natural_end, min(boundary, cap))), 3)
-        line["end"] = round(max(float(line["end"]), float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
+    _tighten_aligned_word_boundaries(aligned)
     scores = [float(candidate.get("score") or 0) for candidate in selected if candidate]
     return aligned, {
         "status": "aligned" if not skipped else "review",

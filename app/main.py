@@ -11,8 +11,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .alignment_quality import export_quality
 from .batch import process_persisted_batch, resume_persisted_batches
 from .export_paths import migrate_legacy_exports, sync_existing_export_audio
+from .jobs import heavy_processing_lock, prepare_job, resume_persisted_projects, run_project_job
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import (
     OUTPUTS_DIR,
@@ -20,6 +22,7 @@ from .store import (
     ROOT,
     now_iso,
     list_batches,
+    list_projects,
     project_dir,
     public_project,
     read_batch,
@@ -38,6 +41,7 @@ async def lifespan(_app: FastAPI):
     migrate_legacy_exports()
     sync_existing_export_audio()
     resume_persisted_batches()
+    resume_persisted_projects()
     yield
 
 
@@ -151,6 +155,7 @@ def create_project(
         "warnings": [],
         "lyrics": [],
         "files": {"source": source_name},
+        "pending_action": "process",
         "created_at": timestamp,
         "updated_at": timestamp,
     }
@@ -161,7 +166,7 @@ def create_project(
             "source": "manual",
         }
     write_project(project)
-    background_tasks.add_task(process_project, project_id)
+    background_tasks.add_task(run_project_job, project_id, "process", process_project, project_id)
     return public_project(project)
 
 
@@ -185,6 +190,8 @@ def _create_url_project(payload: UrlImportPayload, batch: dict | None = None) ->
         "warnings": [],
         "lyrics": [],
         "files": {},
+        "source_url": payload.url.strip(),
+        "pending_action": "import",
         "created_at": timestamp,
         "updated_at": timestamp,
     }
@@ -213,7 +220,7 @@ def create_project_from_url(payload: UrlImportPayload, background_tasks: Backgro
 
     project = _create_url_project(payload)
     project_id = project["id"]
-    background_tasks.add_task(import_youtube_source, project_id, url)
+    background_tasks.add_task(run_project_job, project_id, "import", import_youtube_source, project_id, url)
     return public_project(project)
 
 
@@ -331,28 +338,129 @@ def get_project(project_id: str) -> dict:
         raise HTTPException(404, "Projet introuvable.") from None
 
 
+@app.get("/api/projects")
+def get_projects(limit: int = 12) -> dict:
+    limit = max(1, min(limit, 50))
+    projects = sorted(
+        list_projects(),
+        key=lambda project: str(project.get("updated_at") or project.get("created_at") or ""),
+        reverse=True,
+    )[:limit]
+    return {
+        "projects": [
+            {
+                "id": project.get("id"),
+                "title": project.get("title") or "Projet sans titre",
+                "artist": (project.get("lyrics_identity") or {}).get("artist") or "",
+                "status": project.get("status"),
+                "stage": project.get("stage"),
+                "progress": project.get("progress", 0),
+                "message": project.get("message") or "",
+                "updated_at": project.get("updated_at"),
+                "output_url": project.get("output_url"),
+                "batch_id": project.get("batch_id"),
+                "pending_action": project.get("pending_action"),
+                "export_quality": export_quality(project),
+            }
+            for project in projects
+        ]
+    }
+
+
+@app.post("/api/projects/{project_id}/retry", status_code=202)
+def retry_project(project_id: str, background_tasks: BackgroundTasks) -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    if project.get("batch_id"):
+        raise HTTPException(409, "Relancez ce projet depuis sa file de chansons.")
+    if project.get("pending_action"):
+        raise HTTPException(409, "Ce projet est déjà en attente ou en cours de traitement.")
+
+    files = project.get("files") or {}
+    source_name = str(files.get("source") or "")
+    source_exists = bool(source_name and (project_dir(project_id) / source_name).exists())
+    if source_exists:
+        project.update({"status": "queued", "stage": "queued", "progress": 0, "message": "Nouvelle tentative en attente"})
+        write_project(project)
+        prepare_job(project_id, "process")
+        background_tasks.add_task(run_project_job, project_id, "process", process_project, project_id)
+    elif project.get("source_url"):
+        project.update({"status": "queued", "stage": "import", "progress": 0, "message": "Nouvelle tentative d’import en attente"})
+        write_project(project)
+        prepare_job(project_id, "import")
+        background_tasks.add_task(
+            run_project_job,
+            project_id,
+            "import",
+            import_youtube_source,
+            project_id,
+            str(project["source_url"]),
+        )
+    else:
+        raise HTTPException(409, "La source de ce projet n’est plus disponible. Réimportez la chanson.")
+    return {"accepted": True, "project_id": project_id}
+
+
 @app.put("/api/projects/{project_id}/lyrics")
 def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
     try:
         project = read_project(project_id)
     except FileNotFoundError:
         raise HTTPException(404, "Projet introuvable.") from None
-    project["lyrics"] = sorted(payload.lines, key=lambda line: float(line.get("start", 0)))
-    timing_blocked = project.get("lyrics_match", {}).get("status") in {"version_mismatch", "alignment_failed"}
+    def comparable(lines: list[dict]) -> list[tuple]:
+        return [
+            (
+                str(line.get("text") or "").strip(),
+                round(float(line.get("start") or 0), 3),
+                round(float(line.get("end") or 0), 3),
+                tuple(
+                    (
+                        str(word.get("text") or "").strip(),
+                        round(float(word.get("start") or 0), 3),
+                        round(float(word.get("end") or 0), 3),
+                    )
+                    for word in (line.get("words") or [])
+                ),
+            )
+            for line in lines
+        ]
+
+    changed = comparable(project.get("lyrics") or []) != comparable(payload.lines)
+    project["lyrics"] = payload.lines
     if payload.validate_timing:
+        candidate = dict(project)
+        candidate["timing_validation"] = {"status": "validated"}
+        candidate["lyrics_match"] = {"status": "manual_validated"}
+        structural_blockers = [
+            blocker for blocker in export_quality(candidate)["blockers"]
+            if blocker.startswith("Aucune parole")
+            or "durée invalide" in blocker
+            or "chevauche" in blocker
+        ]
+        if structural_blockers:
+            raise HTTPException(409, " ".join(structural_blockers))
         project.pop("lyrics_alignment_review", None)
-        project["lyrics_match"] = {
-            "status": "manual",
-            "applied": True,
-            "provider": "Correction manuelle",
-            "message": "Timing entièrement vérifié et validé manuellement.",
+        project["timing_validation"] = {
+            "status": "validated",
+            "validated_at": now_iso(),
         }
-    elif not timing_blocked:
         project["lyrics_match"] = {
-            "status": "manual",
+            "status": "manual_validated",
             "applied": True,
             "provider": "Correction manuelle",
-            "message": "Corrections manuelles enregistrées.",
+            "message": "Timings écoutés et validés manuellement.",
+        }
+    elif changed:
+        project.pop("timing_validation", None)
+        previous_provider = (project.get("lyrics_match") or {}).get("provider")
+        project["lyrics_match"] = {
+            "status": "manual_review",
+            "applied": True,
+            "provider": "Correction manuelle",
+            "previous_provider": previous_provider,
+            "message": "Corrections enregistrées. Les timings doivent être vérifiés avant l’export.",
         }
     write_project(project)
     project = refresh_subtitles(project_id)
@@ -367,7 +475,8 @@ def match_online_lyrics(project_id: str) -> dict:
         raise HTTPException(404, "Projet introuvable.") from None
     from .lyrics_online import improve_lyrics
 
-    project = improve_lyrics(project)
+    with heavy_processing_lock():
+        project = improve_lyrics(project)
     write_project(project)
     if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
@@ -384,7 +493,8 @@ def match_supplied_lyrics(project_id: str, payload: LyricsMatchPayload) -> dict:
         raise HTTPException(404, "Projet introuvable.") from None
     from .lyrics_online import improve_lyrics
 
-    project = improve_lyrics(project, payload.text)
+    with heavy_processing_lock():
+        project = improve_lyrics(project, payload.text)
     write_project(project)
     if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
@@ -399,11 +509,13 @@ def render(project_id: str, background_tasks: BackgroundTasks, variant: str = "c
         raise HTTPException(404, "Projet introuvable.") from None
     if not project.get("files", {}).get("instrumental"):
         raise HTTPException(409, "L'instrumental n'est pas encore prêt.")
-    if project.get("lyrics_match", {}).get("status") in {"version_mismatch", "alignment_failed"}:
-        raise HTTPException(409, "Corrigez ou validez les paroles de cette version avant l’export.")
+    quality = export_quality(project)
+    if not quality["ready"]:
+        raise HTTPException(409, "Export bloqué : " + " ".join(quality["blockers"]))
     if variant == "fidelity" and not project.get("files", {}).get("instrumental_fidelity"):
         raise HTTPException(409, "La version fidèle n'est pas encore prête.")
-    background_tasks.add_task(render_project, project_id, variant)
+    prepare_job(project_id, "render", pending_variant=variant)
+    background_tasks.add_task(run_project_job, project_id, "render", render_project, project_id, variant)
     return {"accepted": True, "project_id": project_id}
 
 
@@ -417,5 +529,6 @@ def fidelity(project_id: str, background_tasks: BackgroundTasks) -> dict:
         raise HTTPException(409, "La version fidèle est déjà en cours de création.")
     if project.get("files", {}).get("instrumental_fidelity"):
         return {"accepted": False, "project_id": project_id, "already_ready": True}
-    background_tasks.add_task(generate_fidelity, project_id)
+    prepare_job(project_id, "fidelity")
+    background_tasks.add_task(run_project_job, project_id, "fidelity", generate_fidelity, project_id)
     return {"accepted": True, "project_id": project_id}

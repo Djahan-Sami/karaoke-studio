@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import threading
 
+from .alignment_quality import export_quality
+from .jobs import heavy_processing_lock
 from .pipeline import process_project, render_project
 from .store import list_batches, project_dir, read_batch, read_project, write_project
 from .url_import import import_youtube_source
 
 
-_PROCESSING_LOCK = threading.Lock()
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_BATCHES: set[str] = set()
 
@@ -51,10 +52,10 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
                 write_project(project)
                 continue
 
-            timing_status = (project.get("lyrics_match") or {}).get("status")
-            if timing_status in {"version_mismatch", "alignment_failed"}:
+            quality = export_quality(project)
+            if not quality["ready"]:
                 project["batch_status"] = "needs_review"
-                project["message"] = "Paroles à vérifier avant l’export vidéo"
+                project["message"] = "Export suspendu : " + quality["blockers"][0]
                 write_project(project)
                 continue
 
@@ -105,7 +106,7 @@ def process_persisted_batch(batch_id: str) -> None:
             return
         _ACTIVE_BATCHES.add(batch_id)
     try:
-        with _PROCESSING_LOCK:
+        with heavy_processing_lock():
             batch = read_batch(batch_id)
             pending = _pending_jobs(batch)
             if pending:

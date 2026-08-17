@@ -1,4 +1,10 @@
-from app.global_alignment import _display_words, add_transcription_hints, select_monotonic_candidates
+from app.global_alignment import (
+    _display_words,
+    _place_unresolved_runs,
+    _tighten_aligned_word_boundaries,
+    add_transcription_hints,
+    select_monotonic_candidates,
+)
 
 
 def _candidate(start: float, score: float = 0.7) -> dict:
@@ -39,6 +45,41 @@ def test_global_selection_rejects_overlapping_lines() -> None:
     selected = select_monotonic_candidates([[first], [overlapping], [following]])
     assert not (selected[0] is not None and selected[1] is not None)
     assert selected[2] == following
+
+
+def test_unresolved_line_never_keeps_a_stale_out_of_order_timing() -> None:
+    first = {"text": "première", "start": 1.0, "end": 2.0, "words": []}
+    unresolved = {"text": "absente", "start": 50.0, "end": 54.0, "words": [{"text": "absente"}]}
+    following = {"text": "suivante", "start": 6.0, "end": 7.0, "words": []}
+    aligned = [first, unresolved, following]
+    _place_unresolved_runs(aligned, [first, None, following])
+    assert 2.0 < unresolved["start"] < unresolved["end"] < 6.0
+    assert unresolved["words"] == []
+
+
+def test_final_word_is_capped_before_the_next_line() -> None:
+    lines = [
+        {
+            "text": "mot très long",
+            "start": 1.0,
+            "end": 5.0,
+            "timing_status": "reliable",
+            "words": [
+                {"text": "mot", "start": 1.0, "end": 1.3},
+                {"text": "long", "start": 1.4, "end": 4.8},
+            ],
+        },
+        {
+            "text": "suite",
+            "start": 1.9,
+            "end": 2.5,
+            "timing_status": "reliable",
+            "words": [{"text": "suite", "start": 1.9, "end": 2.3}],
+        },
+    ]
+    _tighten_aligned_word_boundaries(lines)
+    assert lines[0]["words"][-1]["end"] <= 1.87
+    assert lines[0]["end"] <= 1.87
 
 
 def test_coarse_transcription_cannot_outvote_good_acoustic_evidence() -> None:

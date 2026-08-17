@@ -345,3 +345,78 @@ def test_find_online_lyrics_uses_synced_lrclib_without_acoustic_alignment(monkey
 
     assert source["provider"] == "LRCLIB"
     assert source["kind"] == "synced"
+
+
+def test_synced_lrclib_is_retimed_against_the_imported_audio(monkeypatch) -> None:
+    project = {
+        "id": "remix",
+        "title": "Titre",
+        "language": "fr",
+        "audio": {"duration": 120},
+        "files": {"vocals": "vocals.wav", "source": "source.m4a"},
+        "lyrics": [],
+        "source_metadata": {"artist": "Artiste", "track": "Titre"},
+    }
+    monkeypatch.setattr("app.lyrics_online.find_online_lyrics", lambda _project: {
+        "provider": "LRCLIB",
+        "track": "Titre",
+        "artist": "Artiste",
+        "kind": "synced",
+        "text": "[00:01.00]Bonjour le monde",
+        "catalog_score": 0.95,
+    })
+    calls = []
+
+    def fake_alignment(lines, audio_paths, language, transcription):
+        calls.append((lines, audio_paths, language, transcription))
+        return ([{
+            "text": "Bonjour le monde",
+            "start": 8.0,
+            "end": 9.0,
+            "words": [
+                {"text": "Bonjour", "start": 8.0, "end": 8.4, "score": 0.9},
+                {"text": "le", "start": 8.45, "end": 8.6, "score": 0.9},
+                {"text": "monde", "start": 8.65, "end": 9.0, "score": 0.9},
+            ],
+            "timing_status": "reliable",
+            "timing_issues": [],
+        }], {
+            "status": "aligned", "engine": "global-ctc", "aligned_lines": 1,
+            "total_lines": 1, "skipped_lines": [], "acoustic_score": 0.9,
+        })
+
+    monkeypatch.setattr("app.global_alignment.global_force_align_lyrics", fake_alignment)
+    improved = improve_lyrics(project)
+
+    assert calls
+    assert improved["lyrics"][0]["start"] == 8.0
+    assert improved["lyrics_match"]["alignment"]["engine"] == "global-ctc"
+    assert improved["lyrics_match"]["status"] == "matched"
+
+
+def test_plain_lyrics_can_be_acoustically_aligned_without_transcription(monkeypatch) -> None:
+    project = {
+        "id": "no-asr",
+        "title": "Titre",
+        "language": "fr",
+        "audio": {"duration": 20},
+        "files": {"vocals": "vocals.wav"},
+        "lyrics": [],
+    }
+    monkeypatch.setattr(
+        "app.global_alignment.global_force_align_lyrics",
+        lambda lines, *_args: ([{
+            **lines[0],
+            "start": 4.0,
+            "end": 5.0,
+            "words": [{"text": "Bonjour", "start": 4.0, "end": 5.0, "score": 0.9}],
+            "timing_status": "reliable",
+            "timing_issues": [],
+        }], {
+            "status": "aligned", "engine": "global-ctc", "aligned_lines": 1,
+            "total_lines": 1, "skipped_lines": [], "acoustic_score": 0.9,
+        }),
+    )
+    improved = improve_lyrics(project, "Bonjour")
+    assert improved["lyrics"][0]["start"] == 4.0
+    assert improved["lyrics_match"]["status"] == "matched"

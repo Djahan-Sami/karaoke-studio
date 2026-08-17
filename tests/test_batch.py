@@ -12,6 +12,10 @@ def test_batch_continues_after_one_song_fails_and_exports_the_next(monkeypatch) 
             "message": "",
             "batch_status": "queued",
             "lyrics_match": {"status": "matched"},
+            "lyrics": [{
+                "text": "ligne fiable", "start": 1.0, "end": 2.0,
+                "words": [{"text": "ligne", "start": 1.0, "end": 1.5, "score": 0.8}],
+            }],
         },
     }
     events: list[str] = []

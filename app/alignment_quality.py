@@ -80,3 +80,69 @@ def analyze_alignment_quality(lines: list[dict[str, Any]]) -> dict[str, Any]:
         "line_count": len(reports),
         "lines": reports,
     }
+
+
+def export_quality(project: dict[str, Any]) -> dict[str, Any]:
+    """Return the single, conservative quality decision used by every export path.
+
+    This deliberately measures whether an export is safe, not whether the project
+    is editable.  A project with uncertain timings remains usable in the editor,
+    but must never become an automatic MP4 silently.
+    """
+    lines = list(project.get("lyrics") or [])
+    timing = analyze_alignment_quality(lines)
+    blockers: list[str] = []
+    manual_validation = (project.get("timing_validation") or {}).get("status") == "validated"
+
+    if not lines:
+        blockers.append("Aucune parole n’est disponible.")
+
+    # These structural errors cannot be waived: they make the subtitle sequence
+    # objectively inconsistent even if somebody has listened to the song.
+    previous_end = 0.0
+    invalid_count = 0
+    overlap_count = 0
+    for index, line in enumerate(lines):
+        start = float(line.get("start") or 0)
+        end = float(line.get("end") or start)
+        if start < 0 or end <= start:
+            invalid_count += 1
+        if index and start < previous_end - 0.03:
+            overlap_count += 1
+        previous_end = max(previous_end, end)
+    if invalid_count:
+        blockers.append(f"{invalid_count} ligne(s) ont une durée invalide.")
+    if overlap_count:
+        blockers.append(f"{overlap_count} ligne(s) chevauchent la précédente.")
+
+    match = project.get("lyrics_match") or {}
+    match_status = str(match.get("status") or "")
+    if match_status in {"version_mismatch", "alignment_failed", "low_confidence", "not_found", "error"}:
+        blockers.append("Les paroles n’ont pas été synchronisées de façon fiable avec cet audio.")
+    elif match_status not in {"matched", "manual_validated"} and not manual_validation:
+        blockers.append("Les paroles et leurs timings n’ont pas encore été validés.")
+
+    if not manual_validation:
+        if timing["unreliable_count"]:
+            blockers.append(
+                f"{timing['unreliable_count']} ligne(s) ont un timing non fiable."
+            )
+        if timing["review_count"]:
+            blockers.append(
+                f"{timing['review_count']} ligne(s) demandent encore une vérification."
+            )
+
+    if project.get("separation_engine") == "ffmpeg-preview":
+        blockers.append("L’instrumental provient du mode de secours et non de la séparation IA haute qualité.")
+
+    # Keep the payload concise and deterministic for the API and the interface.
+    blockers = list(dict.fromkeys(blockers))
+    word_lines = sum(bool(line.get("words")) for line in lines)
+    return {
+        "ready": not blockers,
+        "blockers": blockers,
+        "timing": {key: value for key, value in timing.items() if key != "lines"},
+        "word_timing_coverage": round(word_lines / len(lines), 3) if lines else 0.0,
+        "manual_validation": manual_validation,
+        "manual_validation_allowed": bool(lines) and not invalid_count and not overlap_count,
+    }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import gc
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .export_paths import copy_export_audio, export_destination, output_url
+from .alignment_quality import export_quality
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
 from .timing import tighten_final_word_timings
@@ -68,19 +70,21 @@ def validate_video_export(path: Path) -> None:
 
 def _separate_with_demucs(source: Path, folder: Path) -> tuple[Path, Path]:
     demucs_dir = folder / "_demucs"
-    _run([
-        sys.executable, "-m", "demucs", "--two-stems=vocals",
-        "-n", "htdemucs", "-o", str(demucs_dir), str(source),
-    ])
-    vocal_candidates = list(demucs_dir.rglob("vocals.wav"))
-    instrumental_candidates = list(demucs_dir.rglob("no_vocals.wav"))
-    if not vocal_candidates or not instrumental_candidates:
-        raise RuntimeError("Demucs n'a pas produit les pistes attendues.")
-    vocals = folder / "vocals.wav"
-    instrumental = folder / "instrumental.wav"
-    shutil.copy2(vocal_candidates[0], vocals)
-    shutil.copy2(instrumental_candidates[0], instrumental)
-    shutil.rmtree(demucs_dir, ignore_errors=True)
+    try:
+        _run([
+            sys.executable, "-m", "demucs", "--two-stems=vocals",
+            "-n", "htdemucs", "-o", str(demucs_dir), str(source),
+        ])
+        vocal_candidates = list(demucs_dir.rglob("vocals.wav"))
+        instrumental_candidates = list(demucs_dir.rglob("no_vocals.wav"))
+        if not vocal_candidates or not instrumental_candidates:
+            raise RuntimeError("Demucs n'a pas produit les pistes attendues.")
+        vocals = folder / "vocals.wav"
+        instrumental = folder / "instrumental.wav"
+        shutil.copy2(vocal_candidates[0], vocals)
+        shutil.copy2(instrumental_candidates[0], instrumental)
+    finally:
+        shutil.rmtree(demucs_dir, ignore_errors=True)
     return vocals, instrumental
 
 
@@ -92,20 +96,22 @@ def _separate_fidelity_with_demucs(source: Path, folder: Path) -> tuple[Path, Pa
     the decoded mix that the vocal estimate did not explicitly remove.
     """
     demucs_dir = folder / "_demucs_fidelity"
-    _run([
-        sys.executable, "-m", "demucs", "--two-stems=vocals",
-        "--other-method=minus", "--float32", "--clip-mode=none",
-        "-n", "htdemucs_ft", "-o", str(demucs_dir), str(source),
-    ])
-    vocal_candidates = list(demucs_dir.rglob("vocals.wav"))
-    instrumental_candidates = list(demucs_dir.rglob("minus_vocals.wav"))
-    if not vocal_candidates or not instrumental_candidates:
-        raise RuntimeError("Demucs n'a pas produit la version fidèle attendue.")
-    vocals = folder / "vocals_fidelity.wav"
-    instrumental = folder / "instrumental_fidelity.wav"
-    shutil.copy2(vocal_candidates[0], vocals)
-    shutil.copy2(instrumental_candidates[0], instrumental)
-    shutil.rmtree(demucs_dir, ignore_errors=True)
+    try:
+        _run([
+            sys.executable, "-m", "demucs", "--two-stems=vocals",
+            "--other-method=minus", "--float32", "--clip-mode=none",
+            "-n", "htdemucs_ft", "-o", str(demucs_dir), str(source),
+        ])
+        vocal_candidates = list(demucs_dir.rglob("vocals.wav"))
+        instrumental_candidates = list(demucs_dir.rglob("minus_vocals.wav"))
+        if not vocal_candidates or not instrumental_candidates:
+            raise RuntimeError("Demucs n'a pas produit la version fidèle attendue.")
+        vocals = folder / "vocals_fidelity.wav"
+        instrumental = folder / "instrumental_fidelity.wav"
+        shutil.copy2(vocal_candidates[0], vocals)
+        shutil.copy2(instrumental_candidates[0], instrumental)
+    finally:
+        shutil.rmtree(demucs_dir, ignore_errors=True)
     return vocals, instrumental
 
 
@@ -155,6 +161,10 @@ def _transcribe(vocals: Path, language: str | None) -> list[dict[str, Any]]:
                 "end": round(float(segment.get("end", segment.get("start", 0) + 2)), 3),
                 "words": words,
             })
+    del aligned, align_model, metadata, result, model, audio
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
     return lines
 
 
@@ -175,17 +185,25 @@ def process_project(project_id: str) -> None:
                 vocals, instrumental = _separate_with_demucs(source, folder)
                 project["separation_engine"] = "demucs-htdemucs"
             except Exception as exc:
+                if os.getenv("KARAOKE_ALLOW_PREVIEW_FALLBACK") == "1":
+                    vocals, instrumental = _separate_preview(source, folder)
+                    project["separation_engine"] = "ffmpeg-preview"
+                    project["warnings"].append(
+                        f"Mode de développement : séparation de secours utilisée ({type(exc).__name__})."
+                    )
+                else:
+                    raise RuntimeError(
+                        "La séparation IA haute qualité a échoué. Le projet est arrêté pour éviter de produire un instrumental dégradé."
+                    ) from exc
+        else:
+            if os.getenv("KARAOKE_ALLOW_PREVIEW_FALLBACK") == "1":
                 vocals, instrumental = _separate_preview(source, folder)
                 project["separation_engine"] = "ffmpeg-preview"
-                project["warnings"].append(
-                    f"La séparation IA a échoué ; une piste de secours a été créée ({type(exc).__name__})."
+                project["warnings"].append("Mode de développement : séparation de secours utilisée.")
+            else:
+                raise RuntimeError(
+                    "Le moteur Demucs est indisponible. Le traitement est arrêté pour préserver la qualité audio."
                 )
-        else:
-            vocals, instrumental = _separate_preview(source, folder)
-            project["separation_engine"] = "ffmpeg-preview"
-            project["warnings"].append(
-                "Mode démonstration : installez les dépendances IA pour une séparation de qualité."
-            )
         project["files"].update({"vocals": vocals.name, "instrumental": instrumental.name})
         write_project(project)
 
@@ -193,6 +211,7 @@ def process_project(project_id: str) -> None:
         if importlib.util.find_spec("whisperx") and importlib.util.find_spec("torch"):
             try:
                 project["lyrics"] = _transcribe(vocals, project.get("language"))
+                project["lyrics_transcribed"] = project["lyrics"]
                 project["transcription_engine"] = "whisperx"
             except Exception as exc:
                 project["lyrics"] = project.get("lyrics", [])
@@ -208,18 +227,17 @@ def process_project(project_id: str) -> None:
             )
         write_project(project)
 
-        if project.get("lyrics"):
-            _update(project, stage="transcription", progress=78, message="Recherche de paroles fiables en ligne")
-            try:
-                from .lyrics_online import improve_lyrics
+        _update(project, stage="transcription", progress=78, message="Recherche de paroles fiables en ligne")
+        try:
+            from .lyrics_online import improve_lyrics
 
-                project = improve_lyrics(project)
-            except Exception as exc:
-                project["lyrics_match"] = {
-                    "status": "error",
-                    "message": f"La recherche de paroles en ligne a échoué ({type(exc).__name__}).",
-                }
-            write_project(project)
+            project = improve_lyrics(project)
+        except Exception as exc:
+            project["lyrics_match"] = {
+                "status": "error",
+                "message": f"La recherche de paroles en ligne a échoué ({type(exc).__name__}).",
+            }
+        write_project(project)
 
         _update(project, stage="subtitles", progress=86, message="Génération des sous-titres")
         srt, ass = write_subtitles(folder, project.get("lyrics", []))
@@ -280,6 +298,14 @@ def generate_fidelity(project_id: str) -> None:
 
 
 def render_project(project_id: str, variant: str = "clean") -> None:
+    project = read_project(project_id)
+    quality = export_quality(project)
+    if not quality["ready"]:
+        project["status"] = "ready"
+        project["stage"] = "ready"
+        project["message"] = "Export suspendu : " + quality["blockers"][0]
+        write_project(project)
+        raise RuntimeError(project["message"])
     project = refresh_subtitles(project_id)
     folder = project_dir(project_id)
     file_key = "instrumental_fidelity" if variant == "fidelity" else "instrumental"

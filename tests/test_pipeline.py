@@ -18,7 +18,7 @@ from app.main import (
     render,
     update_lyrics,
 )
-from app.pipeline import render_project
+from app.pipeline import process_project, render_project
 from app.url_import import validate_youtube_url
 
 
@@ -79,6 +79,71 @@ def test_url_import_saves_manual_title_and_artist_as_lyrics_identity(tmp_path, m
         "artist": "Huggo T.S.R",
         "source": "manual",
     }
+    assert created["source_url"] == "https://youtu.be/example"
+    assert created["pending_action"] == "import"
+
+
+def test_failed_demucs_never_falls_back_to_degraded_audio(tmp_path, monkeypatch) -> None:
+    project = {
+        "id": "quality-first",
+        "language": "fr",
+        "status": "queued",
+        "files": {"source": "source.wav"},
+    }
+    (tmp_path / "source.wav").write_bytes(b"audio")
+    monkeypatch.delenv("KARAOKE_ALLOW_PREVIEW_FALLBACK", raising=False)
+    monkeypatch.setattr("app.pipeline.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.pipeline.project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr("app.pipeline.write_project", lambda _project: None)
+    monkeypatch.setattr("app.pipeline.probe_audio", lambda _source: {"duration": 10})
+    monkeypatch.setattr("app.pipeline.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setattr(
+        "app.pipeline._separate_with_demucs",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("model failure")),
+    )
+    monkeypatch.setattr(
+        "app.pipeline._separate_preview",
+        lambda *_args: (_ for _ in ()).throw(AssertionError("degraded fallback used")),
+    )
+
+    process_project(project["id"])
+
+    assert project["status"] == "error"
+    assert "éviter de produire un instrumental dégradé" in project["message"]
+
+
+def test_online_lyrics_search_runs_even_when_transcription_is_empty(tmp_path, monkeypatch) -> None:
+    project = {
+        "id": "no-transcript",
+        "title": "Titre",
+        "language": "fr",
+        "status": "queued",
+        "files": {"source": "source.wav"},
+    }
+    source = tmp_path / "source.wav"
+    vocals = tmp_path / "vocals.wav"
+    instrumental = tmp_path / "instrumental.wav"
+    source.write_bytes(b"audio")
+    calls: list[str] = []
+    monkeypatch.setattr("app.pipeline.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.pipeline.project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr("app.pipeline.write_project", lambda _project: None)
+    monkeypatch.setattr("app.pipeline.probe_audio", lambda _source: {"duration": 10})
+    monkeypatch.setattr("app.pipeline.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setattr("app.pipeline._separate_with_demucs", lambda *_args: (vocals, instrumental))
+    monkeypatch.setattr("app.pipeline._transcribe", lambda *_args: [])
+    monkeypatch.setattr("app.pipeline.write_subtitles", lambda *_args: (tmp_path / "lyrics.srt", tmp_path / "lyrics.ass"))
+
+    def fake_improve(current):
+        calls.append(current["id"])
+        current["lyrics_match"] = {"status": "not_found"}
+        return current
+
+    monkeypatch.setattr("app.lyrics_online.improve_lyrics", fake_improve)
+    process_project(project["id"])
+
+    assert calls == ["no-transcript"]
+    assert project["status"] == "ready"
 
 
 def test_batch_import_creates_one_queued_project_per_song(tmp_path, monkeypatch) -> None:
@@ -186,7 +251,7 @@ def test_saving_does_not_silently_validate_blocked_timing(monkeypatch) -> None:
     monkeypatch.setattr("app.main.write_project", lambda _project: None)
     monkeypatch.setattr("app.main.refresh_subtitles", lambda _project_id: project)
     result = update_lyrics("live", LyricsPayload(lines=[{"text": "corrigée", "start": 2.0, "end": 3.0}]))
-    assert result["lyrics_match"]["status"] == "version_mismatch"
+    assert result["lyrics_match"]["status"] == "manual_review"
     assert "lyrics_alignment_review" in result
 
 
@@ -204,7 +269,7 @@ def test_explicit_manual_validation_unlocks_timing(monkeypatch) -> None:
         "live",
         LyricsPayload(lines=project["lyrics"], validate_timing=True),
     )
-    assert result["lyrics_match"]["status"] == "manual"
+    assert result["lyrics_match"]["status"] == "manual_validated"
     assert result["lyrics_match"]["applied"] is True
     assert "lyrics_alignment_review" not in result
 
@@ -216,6 +281,11 @@ def test_video_is_published_only_after_complete_validation(tmp_path, monkeypatch
         "id": "project123456",
         "title": "Titre test",
         "status": "ready",
+        "lyrics_match": {"status": "matched"},
+        "lyrics": [{
+            "text": "ligne fiable", "start": 1.0, "end": 2.0,
+            "words": [{"text": "ligne", "start": 1.0, "end": 1.5, "score": 0.8}],
+        }],
         "files": {
             "instrumental": "instrumental.wav",
             "video": "ancien.mp4",

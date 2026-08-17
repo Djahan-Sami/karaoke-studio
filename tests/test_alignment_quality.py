@@ -1,4 +1,4 @@
-from app.alignment_quality import analyze_alignment_quality
+from app.alignment_quality import analyze_alignment_quality, export_quality
 
 
 def test_quality_preserves_an_existing_single_track_review() -> None:
@@ -54,3 +54,46 @@ def test_quality_accepts_consistent_timing() -> None:
         ],
     }])
     assert report["status"] == "reliable"
+
+
+def test_export_is_blocked_when_even_one_line_needs_review() -> None:
+    project = {
+        "lyrics_match": {"status": "review"},
+        "lyrics": [{
+            "text": "ligne incertaine",
+            "start": 1.0,
+            "end": 2.0,
+            "words": [{"text": "ligne", "start": 1.0, "end": 1.4, "score": 0.8}],
+            "timing_status": "review",
+        }],
+        "separation_engine": "demucs-htdemucs",
+    }
+    quality = export_quality(project)
+    assert quality["ready"] is False
+    assert any("vérification" in blocker for blocker in quality["blockers"])
+
+
+def test_manual_validation_never_allows_overlapping_lines() -> None:
+    project = {
+        "lyrics_match": {"status": "manual_validated"},
+        "timing_validation": {"status": "validated"},
+        "lyrics": [
+            {"text": "une", "start": 1.0, "end": 3.0, "words": []},
+            {"text": "deux", "start": 2.0, "end": 4.0, "words": []},
+        ],
+    }
+    quality = export_quality(project)
+    assert quality["ready"] is False
+    assert any("chevauche" in blocker for blocker in quality["blockers"])
+
+
+def test_preview_separation_can_never_be_exported() -> None:
+    project = {
+        "lyrics_match": {"status": "manual_validated"},
+        "timing_validation": {"status": "validated"},
+        "lyrics": [{"text": "ligne", "start": 1.0, "end": 2.0, "words": []}],
+        "separation_engine": "ffmpeg-preview",
+    }
+    quality = export_quality(project)
+    assert quality["ready"] is False
+    assert any("mode de secours" in blocker for blocker in quality["blockers"])

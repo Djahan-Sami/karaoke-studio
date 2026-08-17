@@ -85,10 +85,22 @@ def list_batches() -> list[dict[str, Any]]:
     return batches
 
 
+def list_projects() -> list[dict[str, Any]]:
+    projects: list[dict[str, Any]] = []
+    for path in PROJECTS_DIR.glob("*/project.json"):
+        try:
+            projects.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return projects
+
+
 def public_project(project: dict[str, Any]) -> dict[str, Any]:
     result = dict(project)
+    from .alignment_quality import export_quality
     from .lyrics_online import suggested_lyrics_sources
 
+    result["export_quality"] = export_quality(project)
     result["lyrics_sources"] = suggested_lyrics_sources(project)
     result["media"] = {
         key: f"/media/{project['id']}/{value}"

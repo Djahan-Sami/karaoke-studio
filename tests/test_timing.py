@@ -22,3 +22,24 @@ def test_accurate_short_final_word_is_not_extended() -> None:
     ]
     assert tighten_final_word_timings([{"start": 1.0, "end": 2.0, "words": words}]) is False
     assert words[-1]["end"] == 1.55
+
+
+def test_final_word_and_line_never_cross_the_next_line() -> None:
+    lines = [
+        {
+            "start": 1.0,
+            "end": 5.0,
+            "words": [
+                {"text": "premier", "start": 1.0, "end": 1.3},
+                {"text": "mot", "start": 1.4, "end": 4.8},
+            ],
+        },
+        {
+            "start": 1.9,
+            "end": 2.5,
+            "words": [{"text": "suite", "start": 1.9, "end": 2.3}],
+        },
+    ]
+    assert tighten_final_word_timings(lines) is True
+    assert lines[0]["words"][-1]["end"] <= 1.87
+    assert lines[0]["end"] <= 1.87

@@ -35,7 +35,7 @@ def estimate_final_word_duration(words: list[dict[str, Any]]) -> float:
 def tighten_final_word_timings(lines: list[dict[str, Any]]) -> bool:
     """Shorten artificial final-word tails in place and report whether data changed."""
     changed = False
-    for line in lines:
+    for index, line in enumerate(lines):
         words = line.get("words") or []
         if not words:
             continue
@@ -43,7 +43,20 @@ def tighten_final_word_timings(lines: list[dict[str, Any]]) -> bool:
         start = float(last.get("start") or line.get("start") or 0)
         current_end = float(last.get("end") or start)
         corrected_end = round(start + estimate_final_word_duration(words), 3)
+        following_start = (
+            float(lines[index + 1].get("start") or 0)
+            if index + 1 < len(lines)
+            else None
+        )
+        if following_start is not None and following_start > start + 0.08:
+            corrected_end = round(min(corrected_end, following_start - 0.03), 3)
         if current_end > corrected_end + 0.02:
             last["end"] = corrected_end
             changed = True
+        if following_start is not None:
+            current_line_end = float(line.get("end") or current_end)
+            capped_line_end = round(max(float(line.get("start") or 0) + 0.3, following_start - 0.03), 3)
+            if current_line_end > capped_line_end + 0.02:
+                line["end"] = capped_line_end
+                changed = True
     return changed

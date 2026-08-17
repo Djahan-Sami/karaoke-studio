@@ -158,6 +158,46 @@ async function loadActiveBatches() {
   }
 }
 
+async function loadRecentProjects() {
+  try {
+    const result = await api('/api/projects?limit=12');
+    const projects = result.projects || [];
+    $('#recentProjectsPanel').classList.toggle('hidden', projects.length === 0);
+    $('#recentProjectCount').textContent = `${projects.length} récent${projects.length > 1 ? 's' : ''}`;
+    $('#recentProjectsList').innerHTML = projects.map(project => {
+      const active = Boolean(project.pending_action) || ['queued', 'importing', 'processing', 'rendering'].includes(project.status);
+      const status = project.output_url ? 'MP4 prêt'
+        : active ? `${project.message || 'Traitement en cours'} · ${Number(project.progress || 0)}%`
+        : project.status === 'error' ? `Erreur · ${project.message || 'nouvelle tentative possible'}`
+        : project.export_quality?.ready ? 'Prêt à exporter'
+        : 'À vérifier avant export';
+      return `<div class="active-batch-card recent-project-card">
+        <a href="/?project=${escapeHtml(project.id)}">
+          <strong>${escapeHtml(project.title)}</strong>
+          <small>${escapeHtml(status)}</small>
+        </a>
+        ${project.status === 'error' && !project.batch_id ? `<button class="mini-button retry-project" data-project-id="${escapeHtml(project.id)}">Réessayer</button>` : '<span>Ouvrir →</span>'}
+      </div>`;
+    }).join('');
+  } catch (_) {
+    $('#recentProjectsPanel').classList.add('hidden');
+  }
+}
+
+$('#recentProjectsList').addEventListener('click', async event => {
+  const button = event.target.closest('.retry-project');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api(`/api/projects/${button.dataset.projectId}/retry`, { method: 'POST' });
+    toast('Nouvelle tentative ajoutée à la file.');
+    loadRecentProjects();
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message);
+  }
+});
+
 function showFile(file) {
   if (!file) return;
   fileChoice.textContent = `♪ ${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo`;
@@ -342,9 +382,9 @@ function renderProject() {
 
   if (project.status === 'ready' || project.status === 'rendering') {
     $('#workspace').classList.remove('hidden');
-    const timingBlocked = ['version_mismatch', 'alignment_failed'].includes(project.lyrics_match?.status);
-    $('#renderButton').disabled = project.status === 'rendering' || timingBlocked;
-    $('#renderButton').title = timingBlocked ? 'Corrigez ou validez d’abord les paroles de cette version.' : '';
+    const exportQuality = project.export_quality || { ready: false, blockers: ['Qualité non vérifiée.'] };
+    $('#renderButton').disabled = project.status === 'rendering' || !exportQuality.ready;
+    $('#renderButton').title = exportQuality.ready ? '' : exportQuality.blockers.join(' ');
     bindMedia(project);
     renderEditor();
     updateKaraoke();
@@ -452,18 +492,32 @@ function renderEditor() {
     ? `<span>Vérifier les paroles :</span>${suggestions.map(source => `<a href="${escapeHtml(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.name)} ↗</a>`).join('')}`
     : '';
   const review = state.project.lyrics_alignment_review;
-  const timingUnverified = ['version_mismatch', 'alignment_failed'].includes(match.status);
-  $('#timingReviewBox').classList.toggle('hidden', !review);
-  if (review) {
-    $('#timingReviewSummary').textContent = `${review.matched_lines} ligne(s) synchronisée(s) précisément sur ${review.total_lines}. Les autres utilisent bien le texte trouvé ou collé, avec un timing de secours à vérifier.`;
-    const unmatched = review.unmatched_lines || [];
+  const exportQuality = state.project.export_quality || {};
+  const timingReport = exportQuality.timing || match.quality || {};
+  const timingUnverified = !exportQuality.ready && !exportQuality.manual_validation;
+  const timingNeedsReview = timingUnverified && (
+    review || Number(timingReport.unreliable_count || 0) || Number(timingReport.review_count || 0)
+    || ['version_mismatch', 'alignment_failed', 'low_confidence', 'not_found', 'error', 'manual_review'].includes(match.status)
+  );
+  $('#timingReviewBox').classList.toggle('hidden', !timingNeedsReview);
+  $('#validateTimingsButton').disabled = !exportQuality.manual_validation_allowed;
+  $('#validateTimingsButton').title = exportQuality.manual_validation_allowed
+    ? 'À utiliser uniquement après écoute complète des passages signalés.'
+    : 'Corrigez d’abord les durées invalides et les chevauchements entre lignes.';
+  if (timingNeedsReview) {
+    const matchedLines = review?.matched_lines ?? Math.max(0, lines.length - Number(timingReport.unreliable_count || 0));
+    const totalLines = review?.total_lines ?? lines.length;
+    $('#timingReviewSummary').textContent = review
+      ? `${matchedLines} ligne(s) synchronisée(s) précisément sur ${totalLines}. Les autres utilisent bien le texte trouvé ou collé, avec un timing de secours à vérifier.`
+      : (exportQuality.blockers || []).join(' ');
+    const unmatched = review?.unmatched_lines || [];
     const remaining = Math.max(0, unmatched.length - 8);
     $('#timingReviewLines').innerHTML = unmatched.slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('')
       + (remaining ? `<li class="more-lines">… et ${remaining} autre(s) ligne(s)</li>` : '');
   }
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
-  const reviewCount = Number(review?.unmatched_lines?.length || match.quality?.unreliable_count || match.quality?.review_count || 0);
+  const reviewCount = Number(review?.unmatched_lines?.length || timingReport.unreliable_count || timingReport.review_count || 0);
   $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${timingUnverified ? ' · non vérifié' : (reviewCount ? ` · ${reviewCount} à vérifier` : '')}`;
   const editor = $('#lyricsEditor');
   if (editor.dataset.version === state.project.updated_at) return;
@@ -526,6 +580,14 @@ async function saveLyrics(lines = readEditor(), validateTiming = false, updateIn
 }
 
 $('#saveLyricsButton').addEventListener('click', () => saveLyrics());
+$('#validateTimingsButton').addEventListener('click', async () => {
+  const confirmed = window.confirm(
+    'Validez uniquement après avoir écouté les passages signalés. Confirmez-vous que chaque ligne commence et se termine au bon moment ?',
+  );
+  if (!confirmed) return;
+  const saved = await saveLyrics(readEditor(), true);
+  if (saved) toast('Timings validés. L’export est maintenant autorisé.');
+});
 let alignmentClock = null;
 function startAlignmentProgress(title, button) {
   const startedAt = Date.now();
@@ -726,8 +788,8 @@ function updateKaraoke() {
 }
 
 $('#renderButton').addEventListener('click', async () => {
-  if (['version_mismatch', 'alignment_failed'].includes(state.project.lyrics_match?.status)) {
-    return toast('Corrigez ou validez d’abord les paroles de cette version.');
+  if (!state.project.export_quality?.ready) {
+    return toast(state.project.export_quality?.blockers?.[0] || 'Vérifiez d’abord les paroles et leurs timings.');
   }
   const renderButton = $('#renderButton');
   renderButton.disabled = true;
@@ -801,5 +863,7 @@ async function restoreProjectFromUrl() {
 checkEngine();
 loadOutputFolder();
 loadActiveBatches();
+loadRecentProjects();
 setInterval(loadActiveBatches, 5000);
+setInterval(loadRecentProjects, 5000);
 restoreBatchFromUrl().then(restored => { if (!restored) restoreProjectFromUrl(); });

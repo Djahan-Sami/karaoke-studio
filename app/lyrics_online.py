@@ -481,10 +481,28 @@ def _plain_lines(text: str) -> list[str]:
     return lines
 
 
-def align_plain_lyrics(text: str, transcription: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
+def align_plain_lyrics(
+    text: str,
+    transcription: list[dict[str, Any]],
+    duration: float = 0,
+) -> tuple[list[dict[str, Any]], float]:
     online_lines = _plain_lines(text)
-    if not online_lines or not transcription:
+    if not online_lines:
         return [], 0.0
+
+    if not transcription:
+        # These are deliberately only search hints.  The CTC aligner below will
+        # replace them with timings measured on the imported recording.
+        slot = max(1.5, duration / max(1, len(online_lines))) if duration else 4.0
+        return [
+            {
+                "text": line,
+                "start": round(index * slot, 3),
+                "end": round((index + 1) * slot - 0.05, 3),
+                "words": [],
+            }
+            for index, line in enumerate(online_lines)
+        ], 0.0
 
     heard_words: list[dict[str, Any]] = []
     for line in transcription:
@@ -592,6 +610,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
     duration = float((project.get("audio") or {}).get("duration") or 0)
     alignment_meta: dict[str, Any] | None = None
     quality: dict[str, Any] | None = None
+    transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
     if source["kind"] == "synced":
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)
@@ -603,57 +622,60 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
             "skipped_lines": [],
         }
     else:
-        transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
-        matched, confidence = align_plain_lyrics(str(source["text"]), transcription)
-        files = project.get("files") or {}
-        if project.get("id") and files.get("vocals") and matched:
-            from .alignment_quality import analyze_alignment_quality
-            from .global_alignment import global_force_align_lyrics
-            from .store import project_dir
+        matched, confidence = align_plain_lyrics(str(source["text"]), transcription, duration)
 
-            folder = project_dir(str(project["id"]))
-            audio_paths = [folder / str(files["vocals"])]
-            if files.get("source"):
-                audio_paths.append(folder / str(files["source"]))
-            try:
-                global_lines, alignment_meta = global_force_align_lyrics(
-                    matched,
-                    audio_paths,
-                    str(project.get("language") or "fr"),
-                    transcription,
-                )
-            except Exception as exc:
-                project["lyrics_match"] = {
-                    "status": "alignment_failed",
-                    "applied": False,
-                    "provider": source["provider"],
-                    "message": f"L’alignement global a échoué ({type(exc).__name__}). Les paroles actuelles sont conservées.",
-                }
-                return project
+    # Catalogue timestamps belong to the catalogue recording.  Always replace
+    # them with an acoustic alignment against this exact file (live, remix,
+    # edit, cover, or original) whenever the separated voice is available.
+    files = project.get("files") or {}
+    if project.get("id") and files.get("vocals") and matched:
+        from .alignment_quality import analyze_alignment_quality
+        from .global_alignment import global_force_align_lyrics
+        from .store import project_dir
 
-            quality = analyze_alignment_quality(global_lines)
-            skipped = set((alignment_meta or {}).get("skipped_lines") or [])
-            unreliable = {
-                int(report["index"])
-                for report in quality["lines"]
-                if report["status"] == "unreliable"
+        folder = project_dir(str(project["id"]))
+        audio_paths = [folder / str(files["vocals"])]
+        if files.get("source"):
+            audio_paths.append(folder / str(files["source"]))
+        try:
+            global_lines, alignment_meta = global_force_align_lyrics(
+                matched,
+                audio_paths,
+                str(project.get("language") or "fr"),
+                transcription,
+            )
+        except Exception as exc:
+            project["lyrics_match"] = {
+                "status": "alignment_failed",
+                "applied": False,
+                "provider": source["provider"],
+                "message": f"L’alignement global a échoué ({type(exc).__name__}). Les paroles actuelles sont conservées.",
             }
-            unresolved = sorted(skipped | unreliable)
-            if unresolved:
-                project["trusted_lyrics_text"] = str(source["text"])
-                project["lyrics_alignment_review"] = {
-                    "engine": "global-ctc",
-                    "matched_lines": len(matched) - len(unresolved),
-                    "total_lines": len(matched),
-                    "unmatched_lines": [matched[index]["text"] for index in unresolved],
-                }
+            return project
 
-            for line, report in zip(global_lines, quality["lines"], strict=True):
-                if report["status"] != "reliable":
-                    line["timing_status"] = report["status"]
-                line["timing_issues"] = sorted(set((line.get("timing_issues") or []) + report["issues"]))
-            matched = global_lines
-            confidence = float((alignment_meta or {}).get("acoustic_score") or 0)
+        quality = analyze_alignment_quality(global_lines)
+        skipped = set((alignment_meta or {}).get("skipped_lines") or [])
+        unreliable = {
+            int(report["index"])
+            for report in quality["lines"]
+            if report["status"] == "unreliable"
+        }
+        unresolved = sorted(skipped | unreliable)
+        if unresolved:
+            project["trusted_lyrics_text"] = str(source["text"])
+            project["lyrics_alignment_review"] = {
+                "engine": "global-ctc",
+                "matched_lines": len(matched) - len(unresolved),
+                "total_lines": len(matched),
+                "unmatched_lines": [matched[index]["text"] for index in unresolved],
+            }
+
+        for line, report in zip(global_lines, quality["lines"], strict=True):
+            if report["status"] != "reliable":
+                line["timing_status"] = report["status"]
+            line["timing_issues"] = sorted(set((line.get("timing_issues") or []) + report["issues"]))
+        matched = global_lines
+        confidence = float((alignment_meta or {}).get("acoustic_score") or 0)
     if not matched or (confidence < 0.18 and alignment_meta is None):
         project["lyrics_match"] = {
             "status": "low_confidence",
@@ -665,8 +687,9 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
 
     project.setdefault("lyrics_transcribed", project.get("lyrics") or [])
     project["lyrics"] = matched
-    if source.get("kind") == "plain":
-        project["trusted_lyrics_text"] = str(source.get("text") or supplied_text or "")
+    project["trusted_lyrics_text"] = "\n".join(
+        _plain_lines(LRC_TIMESTAMP.sub("", str(source.get("text") or supplied_text or "")))
+    )
     soft_review_count = int((quality or {}).get("review_count") or 0)
     unreliable_count = int((quality or {}).get("unreliable_count") or 0)
     review_count = soft_review_count + unreliable_count
