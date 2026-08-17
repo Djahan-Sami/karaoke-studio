@@ -17,6 +17,7 @@ from .store import (
     PROJECTS_DIR,
     ROOT,
     now_iso,
+    list_batches,
     project_dir,
     public_project,
     read_batch,
@@ -264,12 +265,36 @@ def public_batch(batch: dict) -> dict:
             projects.append(public_project(read_project(str(project_id))))
         except FileNotFoundError:
             continue
+    completed = sum(1 for project in projects if project.get("output_url"))
+    errors = sum(1 for project in projects if project.get("batch_status") == "error")
+    reviews = sum(1 for project in projects if project.get("batch_status") == "needs_review")
+    active_project = next(
+        (project for project in projects if project.get("batch_status") in {"processing", "rendering", "queued"}),
+        None,
+    )
+    status = "active" if active_project else "attention" if reviews else "complete"
     return {
         "id": batch["id"],
         "created_at": batch.get("created_at"),
         "updated_at": batch.get("updated_at"),
+        "status": status,
+        "total": len(projects),
+        "completed": completed,
+        "errors": errors,
+        "needs_review": reviews,
+        "active_title": active_project.get("title") if active_project else None,
+        "active_progress": active_project.get("progress") if active_project else 100,
         "projects": projects,
     }
+
+
+@app.get("/api/batches")
+def get_batches(active_only: bool = True) -> dict:
+    batches = [public_batch(batch) for batch in list_batches()]
+    batches.sort(key=lambda batch: str(batch.get("created_at") or ""), reverse=True)
+    if active_only:
+        batches = [batch for batch in batches if batch["status"] in {"active", "attention"}]
+    return {"batches": batches}
 
 
 @app.get("/api/batches/{batch_id}")

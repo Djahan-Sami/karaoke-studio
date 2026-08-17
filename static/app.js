@@ -115,6 +115,32 @@ async function checkEngine() {
   }
 }
 
+async function loadActiveBatches() {
+  try {
+    const result = await api('/api/batches?active_only=true');
+    const batches = result.batches || [];
+    $('#activeBatchesPanel').classList.toggle('hidden', batches.length === 0);
+    $('#activeBatchCount').textContent = `${batches.length} file${batches.length > 1 ? 's' : ''}`;
+    $('#activeBatchesList').innerHTML = batches.map(batch => {
+      const attention = batch.status === 'attention';
+      const status = attention
+        ? `${batch.needs_review} projet(s) à vérifier`
+        : batch.active_title
+          ? `${batch.active_title} · ${Number(batch.active_progress || 0)}%`
+          : 'Traitement en cours';
+      return `<a class="active-batch-card" href="/?batch=${escapeHtml(batch.id)}">
+        <div>
+          <strong>${attention ? 'File à vérifier' : 'File en cours'}</strong>
+          <small>${escapeHtml(status)} · ${batch.completed}/${batch.total} MP4 prêt(s)</small>
+        </div>
+        <span>Reprendre la file →</span>
+      </a>`;
+    }).join('');
+  } catch (_) {
+    $('#activeBatchesPanel').classList.add('hidden');
+  }
+}
+
 function showFile(file) {
   if (!file) return;
   fileChoice.textContent = `♪ ${file.name} · ${(file.size / 1024 / 1024).toFixed(1)} Mo`;
@@ -700,4 +726,6 @@ async function restoreProjectFromUrl() {
 }
 
 checkEngine();
+loadActiveBatches();
+setInterval(loadActiveBatches, 5000);
 restoreBatchFromUrl().then(restored => { if (!restored) restoreProjectFromUrl(); });

@@ -14,6 +14,7 @@ from app.main import (
     app,
     create_project_from_url,
     create_projects_from_urls,
+    get_batches,
     render,
     update_lyrics,
 )
@@ -123,6 +124,38 @@ def test_batch_import_rejects_duplicate_links() -> None:
             BackgroundTasks(),
         )
     assert error.value.status_code == 422
+
+
+def test_home_lists_active_batches_with_progress(monkeypatch) -> None:
+    monkeypatch.setattr("app.main.list_batches", lambda: [{
+        "id": "active-batch",
+        "project_ids": ["done", "working", "waiting"],
+        "created_at": "2026-08-17T10:00:00+00:00",
+    }])
+    projects = {
+        "done": {
+            "id": "done", "title": "Terminée", "output_url": "/outputs/done.mp4",
+            "batch_status": "completed", "files": {},
+        },
+        "working": {
+            "id": "working", "title": "En cours", "progress": 42,
+            "batch_status": "processing", "files": {},
+        },
+        "waiting": {
+            "id": "waiting", "title": "En attente", "progress": 0,
+            "batch_status": "queued", "files": {},
+        },
+    }
+    monkeypatch.setattr("app.main.read_project", lambda project_id: projects[project_id])
+
+    result = get_batches(active_only=True)
+
+    assert len(result["batches"]) == 1
+    batch = result["batches"][0]
+    assert batch["status"] == "active"
+    assert batch["completed"] == 1
+    assert batch["active_title"] == "En cours"
+    assert batch["active_progress"] == 42
 
 
 def test_youtube_url_validation() -> None:
