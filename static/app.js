@@ -282,6 +282,7 @@ async function loadProject() {
 const stageOrder = ['import', 'analyse', 'separation', 'transcription', 'subtitles', 'ready'];
 function renderProject() {
   const project = state.project;
+  $('#newProjectButton').textContent = project.batch_id ? '← Retour à la file' : '← Nouvelle chanson';
   $('#projectTitle').textContent = project.title;
   $('#progressMessage').textContent = project.message;
   $('#progressPercent').textContent = `${project.progress || 0}%`;
@@ -651,7 +652,9 @@ $('#renderButton').addEventListener('click', async () => {
   }
 });
 
-$('#newProjectButton').addEventListener('click', () => { window.location.href = '/'; });
+$('#newProjectButton').addEventListener('click', () => {
+  window.location.href = state.project?.batch_id ? `/?batch=${state.project.batch_id}` : '/';
+});
 $('#newBatchButton').addEventListener('click', () => { window.location.href = '/'; });
 
 async function restoreBatchFromUrl() {
