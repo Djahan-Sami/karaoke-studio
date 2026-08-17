@@ -10,7 +10,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS_DIR = Path(os.getenv("KARAOKE_PROJECTS_DIR", ROOT / "work" / "projects"))
-OUTPUTS_DIR = Path(os.getenv("KARAOKE_OUTPUTS_DIR", ROOT / "outputs"))
+OUTPUTS_DIR = Path(os.getenv("KARAOKE_OUTPUTS_DIR", ROOT / "Exports"))
 BATCHES_DIR = Path(os.getenv("KARAOKE_BATCHES_DIR", PROJECTS_DIR.parent / "batches"))
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)

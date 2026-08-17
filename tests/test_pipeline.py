@@ -248,8 +248,9 @@ def test_video_is_published_only_after_complete_validation(tmp_path, monkeypatch
 
     render_project(project["id"])
 
-    final = output_folder / "Titre test-propre-project1.mp4"
+    final = output_folder / "Titre test" / "Titre test - Karaoké.mp4"
     assert final.read_bytes() == b"complete mp4"
-    assert not list(output_folder.glob("*.partial.mp4"))
-    assert project["output_url"] == "/outputs/Titre test-propre-project1.mp4"
+    assert not list(output_folder.rglob("*.partial.mp4"))
+    assert project["output_url"] == "/outputs/Titre%20test/Titre%20test%20-%20Karaok%C3%A9.mp4"
+    assert project["exports"]["clean"] == "Titre test/Titre test - Karaoké.mp4"
     assert "+faststart" in ffmpeg_commands[0]

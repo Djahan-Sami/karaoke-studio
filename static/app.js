@@ -115,6 +115,23 @@ async function checkEngine() {
   }
 }
 
+async function loadOutputFolder() {
+  try {
+    const result = await api('/api/outputs');
+    $('#exportsPath').textContent = result.path;
+  } catch (_) {
+    $('#exportsPath').textContent = 'Dossier Exports de Karaoke Studio';
+  }
+}
+
+document.querySelectorAll('[data-open-exports]').forEach(button => button.addEventListener('click', async () => {
+  try {
+    await api('/api/outputs/open', { method: 'POST' });
+  } catch (error) {
+    toast(error.message);
+  }
+}));
+
 async function loadActiveBatches() {
   try {
     const result = await api('/api/batches?active_only=true');
@@ -726,6 +743,7 @@ async function restoreProjectFromUrl() {
 }
 
 checkEngine();
+loadOutputFolder();
 loadActiveBatches();
 setInterval(loadActiveBatches, 5000);
 restoreBatchFromUrl().then(restored => { if (!restored) restoreProjectFromUrl(); });

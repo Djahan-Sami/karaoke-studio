@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -14,7 +14,10 @@
       <span class="brand-mark">♫</span>
       <span>Karaoké <b>Studio</b></span>
     </a>
-    <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
+    <div class="topbar-actions">
+      <button class="exports-button" type="button" data-open-exports>Ouvrir mes exports</button>
+      <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
+    </div>
   </header>
 
   <main>
@@ -72,6 +75,13 @@
         <button class="primary-button" type="submit"><span>Créer mon karaoké</span><b>→</b></button>
       </form>
       <p class="privacy-note">⌘ Traitement local — votre musique ne quitte pas cet ordinateur</p>
+      <div class="exports-location">
+        <div>
+          <strong>Vos vidéos karaoké</strong>
+          <small id="exportsPath">Karaoke Studio\Exports</small>
+        </div>
+        <button class="secondary-button" type="button" data-open-exports>Ouvrir le dossier</button>
+      </div>
       <div id="activeBatchesPanel" class="active-batches-panel hidden">
         <div class="active-batches-heading">
           <div><strong>Traitements en cours</strong><small>Retrouvez ici les files lancées sur cet ordinateur.</small></div>
@@ -205,6 +215,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=17" defer></script>
+  <script src="/static/app.js?v=18" defer></script>
 </body>
 </html>

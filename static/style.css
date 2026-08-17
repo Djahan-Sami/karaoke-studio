@@ -43,6 +43,9 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .engine-status { display: flex; gap: 9px; align-items: center; color: var(--muted); font-size: 13px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); box-shadow: 0 0 12px currentColor; }
 .engine-status.ready .status-dot { background: #6ee7a8; }
+.topbar-actions { display: flex; align-items: center; gap: 18px; }
+.exports-button { padding: 9px 12px; color: var(--cyan); border: 1px solid rgba(88,224,219,.24); border-radius: 10px; background: rgba(88,224,219,.07); cursor: pointer; font-size: 11px; font-weight: 700; }
+.exports-button:hover { background: rgba(88,224,219,.12); }
 
 main { width: min(1120px, calc(100% - 40px)); margin: 0 auto 70px; }
 .welcome-view { max-width: 760px; margin: 70px auto 0; text-align: center; }
@@ -100,6 +103,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shado
 .primary-button:disabled { opacity: .4; cursor: not-allowed; transform: none; }
 .primary-button.compact { width: auto; height: 44px; padding: 0 20px; }
 .privacy-note { color: #687188; font-size: 12px; margin-top: 18px; }
+.exports-location { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-top: 18px; padding: 14px 16px; border: 1px solid rgba(88,224,219,.18); border-radius: 14px; background: rgba(16,23,42,.55); text-align: left; }
+.exports-location > div { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
+.exports-location strong { font-size: 13px; }
+.exports-location small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.exports-location .secondary-button { flex: 0 0 auto; padding: 9px 12px; font-size: 11px; }
 .active-batches-panel { margin-top: 24px; overflow: hidden; border: 1px solid rgba(88,224,219,.2); border-radius: 18px; background: rgba(16,23,42,.72); text-align: left; box-shadow: 0 18px 55px rgba(0,0,0,.2); }
 .active-batches-heading { display: flex; align-items: center; justify-content: space-between; padding: 15px 17px; border-bottom: 1px solid var(--line); }
 .active-batches-heading > div { display: flex; flex-direction: column; gap: 3px; }
@@ -253,6 +261,8 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
   main, .topbar { width: min(100% - 24px, 1120px); }
   .topbar { height: 68px; }
   .engine-status { font-size: 0; }
+  .topbar-actions { gap: 8px; }
+  .exports-button { padding: 8px 9px; font-size: 10px; }
   .form-row { grid-template-columns: 1fr; }
   .url-song-grid { grid-template-columns: 1fr; }
   .url-song-grid label:first-child { grid-column: auto; }
@@ -261,6 +271,7 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
   .batch-card-top { align-items: flex-start; flex-direction: column; }
   .batch-actions { align-items: stretch; flex-direction: column; text-align: center; }
   .active-batch-card { align-items: flex-start; flex-direction: column; }
+  .exports-location { align-items: stretch; flex-direction: column; }
   h1 { font-size: 43px; }
   .lead { font-size: 16px; }
   .progress-card { gap: 12px; padding: 17px; }

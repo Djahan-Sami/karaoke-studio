@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .export_paths import export_destination, output_url
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
 from .timing import tighten_final_word_timings
@@ -285,9 +286,7 @@ def render_project(project_id: str, variant: str = "clean") -> None:
     if not project.get("files", {}).get(file_key):
         raise RuntimeError("La version instrumentale demandée n'est pas disponible.")
     instrumental = folder / project["files"][file_key]
-    title = "".join(character if character.isalnum() or character in "-_ " else "" for character in project["title"]).strip() or project_id
-    variant_label = "fidele" if variant == "fidelity" else "propre"
-    output = OUTPUTS_DIR / f"{title}-{variant_label}-{project_id[:8]}.mp4"
+    output, relative_output = export_destination(project, variant, OUTPUTS_DIR)
     partial = output.with_name(f".{output.stem}.partial.mp4")
     previous_video = project.get("files", {}).pop("video", None)
     previous_output_url = project.pop("output_url", None)
@@ -304,7 +303,8 @@ def render_project(project_id: str, variant: str = "clean") -> None:
         validate_video_export(partial)
         os.replace(partial, output)
         project["files"]["video"] = output.name
-        project["output_url"] = f"/outputs/{output.name}"
+        project.setdefault("exports", {})[variant] = relative_output
+        project["output_url"] = output_url(relative_output)
         project["status"] = "ready"
         _update(project, stage="ready", progress=100, message="Vidéo exportée")
     except Exception as exc:

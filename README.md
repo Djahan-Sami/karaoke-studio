@@ -56,7 +56,7 @@ Double-click `Karaoke Studio.exe` at the repository root. The launcher starts th
 
 On a new computer, the first launch creates a private Python 3.11 environment under `%LOCALAPPDATA%\KaraokeStudio` and installs the AI dependencies. This first setup requires an internet connection, several gigabytes of disk space, and can take several minutes. Models are still downloaded on first use.
 
-When the Windows launcher is used, imported songs and generated files are stored under `%LOCALAPPDATA%\KaraokeStudio\data` so media files are not synchronized to OneDrive.
+When the Windows launcher is used, imported songs and intermediate files stay under `%LOCALAPPDATA%\KaraokeStudio\data`. Finished MP4 files are organized in the visible `Exports/Artist - Title/` folder next to the launcher. The interface includes a shortcut that opens this folder.
 
 ### Requirements
 
@@ -119,6 +119,7 @@ app/
   lyrics_online.py Online lyric lookup and trusted-text workflow
   global_alignment.py Song-wide acoustic candidate alignment
   alignment_quality.py Timing anomaly detection and export guardrails
+  export_paths.py    readable export folders, names, and legacy migration
   main.py          HTTP API and local web server
   pipeline.py      separation, transcription, and video rendering
   store.py         local project persistence
@@ -129,7 +130,7 @@ static/
   style.css        visual design
 tests/             fast automated checks
 work/              local songs and intermediate files, ignored by Git
-outputs/           generated videos, ignored by Git
+Exports/           finished MP4 videos, organized by song and ignored by Git
 ```
 
 ## Configuration
@@ -140,7 +141,7 @@ Environment variables are optional:
 |---|---|---|
 | `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
-| `KARAOKE_OUTPUTS_DIR` | Export directory | `outputs` |
+| `KARAOKE_OUTPUTS_DIR` | Export directory | `Exports` |
 
 ## Tests
 

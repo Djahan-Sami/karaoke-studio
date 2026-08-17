@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import uuid
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .batch import process_persisted_batch, resume_persisted_batches
+from .export_paths import migrate_legacy_exports
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import (
     OUTPUTS_DIR,
@@ -33,6 +35,7 @@ MAX_UPLOAD_SIZE = 250 * 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    migrate_legacy_exports()
     resume_persisted_batches()
     yield
 
@@ -89,6 +92,20 @@ def health() -> dict:
         "whisperx": bool(importlib.util.find_spec("whisperx")),
         "yt_dlp": bool(importlib.util.find_spec("yt_dlp")),
     }
+
+
+@app.get("/api/outputs")
+def output_folder() -> dict:
+    return {"path": str(OUTPUTS_DIR)}
+
+
+@app.post("/api/outputs/open")
+def open_output_folder() -> dict:
+    OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        raise HTTPException(501, "L’ouverture automatique du dossier est disponible sous Windows.")
+    os.startfile(OUTPUTS_DIR)  # type: ignore[attr-defined]
+    return {"opened": True, "path": str(OUTPUTS_DIR)}
 
 
 @app.post("/api/projects", status_code=201)
