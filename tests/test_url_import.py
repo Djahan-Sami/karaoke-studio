@@ -123,3 +123,46 @@ def test_import_retries_a_403_with_an_alternate_youtube_client(tmp_path, monkeyp
     }
     assert not (tmp_path / "source.m4a.part").exists()
     assert project["youtube_download_strategy"] == "android-vr"
+
+
+def test_completed_download_is_preserved_when_later_processing_fails(tmp_path, monkeypatch) -> None:
+    project = {
+        "id": "project-id",
+        "title": "Import YouTube",
+        "title_is_custom": False,
+        "status": "queued",
+        "stage": "import",
+        "progress": 0,
+        "message": "En attente",
+        "files": {},
+    }
+
+    class FakeYoutubeDL:
+        def __init__(self, _options) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def extract_info(self, _url: str, download: bool) -> dict:
+            assert download is True
+            (tmp_path / "source.m4a").write_bytes(b"complete audio")
+            return {"id": "video-id", "title": "Titre", "duration": 180}
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=FakeYoutubeDL))
+    monkeypatch.setattr(url_import, "project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr(url_import, "read_project", lambda _project_id: project)
+    monkeypatch.setattr(url_import, "write_project", lambda updated: project.update(updated))
+    monkeypatch.setattr(
+        url_import,
+        "process_project",
+        lambda _project_id: (_ for _ in ()).throw(PermissionError("save failed")),
+    )
+
+    url_import.import_youtube_source("project-id", "https://youtu.be/video-id")
+
+    assert (tmp_path / "source.m4a").read_bytes() == b"complete audio"
+    assert project["status"] == "error"

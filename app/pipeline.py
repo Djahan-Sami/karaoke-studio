@@ -304,6 +304,10 @@ def render_project(project_id: str, variant: str = "clean") -> None:
         project["status"] = "ready"
         project["stage"] = "ready"
         project["message"] = "Export suspendu : " + quality["blockers"][0]
+        if project.get("batch_id"):
+            project["batch_status"] = "needs_review"
+            project.pop("pending_action", None)
+            project.pop("pending_variant", None)
         write_project(project)
         raise RuntimeError(project["message"])
     project = refresh_subtitles(project_id)
@@ -340,6 +344,10 @@ def render_project(project_id: str, variant: str = "clean") -> None:
             if warning not in project.setdefault("warnings", []):
                 project["warnings"].append(warning)
         project["status"] = "ready"
+        if project.get("batch_id"):
+            project["batch_status"] = "completed"
+            project.pop("pending_action", None)
+            project.pop("pending_variant", None)
         _update(project, stage="ready", progress=100, message="Vidéo exportée")
     except Exception as exc:
         partial.unlink(missing_ok=True)
@@ -350,4 +358,8 @@ def render_project(project_id: str, variant: str = "clean") -> None:
         project["status"] = "error"
         project["stage"] = "error"
         project["message"] = f"Échec de l'export : {exc}"
+        if project.get("batch_id"):
+            project["batch_status"] = "error"
+            project.pop("pending_action", None)
+            project.pop("pending_variant", None)
         write_project(project)

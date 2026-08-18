@@ -16,6 +16,7 @@ from app.main import (
     create_projects_from_urls,
     get_batches,
     render,
+    retry_batch_errors,
     update_lyrics,
 )
 from app.pipeline import process_project, render_project
@@ -221,6 +222,65 @@ def test_home_lists_active_batches_with_progress(monkeypatch) -> None:
     assert batch["completed"] == 1
     assert batch["active_title"] == "En cours"
     assert batch["active_progress"] == 42
+
+
+def test_batch_with_only_errors_stays_visible(monkeypatch) -> None:
+    monkeypatch.setattr("app.main.list_batches", lambda: [{
+        "id": "failed-batch",
+        "project_ids": ["failed"],
+        "created_at": "2026-08-17T10:00:00+00:00",
+    }])
+    monkeypatch.setattr("app.main.read_project", lambda _project_id: {
+        "id": "failed", "title": "Échec", "batch_status": "error", "files": {},
+    })
+
+    result = get_batches(active_only=True)
+
+    assert result["batches"][0]["status"] == "attention"
+    assert result["batches"][0]["errors"] == 1
+
+
+def test_failed_batch_projects_can_be_retried(monkeypatch) -> None:
+    project = {
+        "id": "failed",
+        "title": "Échec",
+        "batch_status": "error",
+        "status": "error",
+        "source_url": "https://youtu.be/example",
+        "files": {},
+        "error": "DownloadError",
+    }
+    monkeypatch.setattr("app.main.read_batch", lambda _batch_id: {
+        "id": "failed-batch", "project_ids": ["failed"],
+    })
+    monkeypatch.setattr("app.main.read_project", lambda _project_id: project)
+    monkeypatch.setattr("app.main.write_project", lambda value: project.update(value))
+    background_tasks = BackgroundTasks()
+
+    result = retry_batch_errors("failed-batch", background_tasks)
+
+    assert result["retried"] == 1
+    assert project["batch_status"] == "queued"
+    assert project["pending_action"] == "import"
+    assert "error" not in project
+    assert len(background_tasks.tasks) == 1
+
+
+def test_batch_retry_waits_for_current_song(monkeypatch) -> None:
+    projects = {
+        "failed": {"id": "failed", "batch_status": "error", "source_url": "https://youtu.be/failed"},
+        "working": {"id": "working", "batch_status": "processing"},
+    }
+    monkeypatch.setattr("app.main.read_batch", lambda _batch_id: {
+        "id": "batch", "project_ids": ["failed", "working"],
+    })
+    monkeypatch.setattr("app.main.read_project", lambda project_id: projects[project_id])
+
+    with pytest.raises(HTTPException) as error:
+        retry_batch_errors("batch", BackgroundTasks())
+
+    assert error.value.status_code == 409
+    assert projects["failed"]["batch_status"] == "error"
 
 
 def test_youtube_url_validation() -> None:

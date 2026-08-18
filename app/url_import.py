@@ -101,10 +101,17 @@ def _set_import_error(project_id: str, message: str, error: str) -> None:
     write_project(project)
 
 
-def _remove_partial_sources(folder: Path) -> None:
+def _remove_download_sources(folder: Path) -> None:
     for candidate in folder.glob("source.*"):
         if candidate.is_file():
             candidate.unlink(missing_ok=True)
+
+
+def _remove_partial_sources(folder: Path) -> None:
+    for pattern in ("source.*.part", "source.*.ytdl"):
+        for candidate in folder.glob(pattern):
+            if candidate.is_file():
+                candidate.unlink(missing_ok=True)
 
 
 def _download_youtube_audio(
@@ -127,7 +134,7 @@ def _download_youtube_audio(
                 return downloader.extract_info(url, download=True), strategy
         except Exception as exc:
             last_error = exc
-            _remove_partial_sources(folder)
+            _remove_download_sources(folder)
 
     assert last_error is not None
     raise last_error

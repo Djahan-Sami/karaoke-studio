@@ -297,7 +297,7 @@ def public_batch(batch: dict) -> dict:
         (project for project in projects if project.get("batch_status") in {"processing", "rendering", "queued"}),
         None,
     )
-    status = "active" if active_project else "attention" if reviews else "complete"
+    status = "active" if active_project else "attention" if reviews or errors else "complete"
     return {
         "id": batch["id"],
         "created_at": batch.get("created_at"),
@@ -328,6 +328,59 @@ def get_batch(batch_id: str) -> dict:
         return public_batch(read_batch(batch_id))
     except FileNotFoundError:
         raise HTTPException(404, "File d’attente introuvable.") from None
+
+
+@app.post("/api/batches/{batch_id}/retry", status_code=202)
+def retry_batch_errors(batch_id: str, background_tasks: BackgroundTasks) -> dict:
+    try:
+        batch = read_batch(batch_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "File d’attente introuvable.") from None
+
+    batch_projects: list[dict] = []
+    for project_id in batch.get("project_ids") or []:
+        try:
+            batch_projects.append(read_project(str(project_id)))
+        except FileNotFoundError:
+            continue
+    if any(
+        project.get("batch_status") in {"queued", "processing", "rendering"}
+        for project in batch_projects
+    ):
+        raise HTTPException(409, "Attendez la fin du traitement en cours avant de relancer les erreurs.")
+
+    retried = 0
+    for position, project_id in enumerate(batch.get("project_ids") or [], start=1):
+        project = next(
+            (item for item in batch_projects if str(item.get("id")) == str(project_id)),
+            None,
+        )
+        if project is None:
+            continue
+        if project.get("batch_status") != "error":
+            continue
+        files = project.get("files") or {}
+        source_name = str(files.get("source") or "")
+        source_exists = bool(source_name and (project_dir(str(project_id)) / source_name).exists())
+        if not source_exists and not project.get("source_url"):
+            continue
+        project.pop("error", None)
+        project.pop("pending_variant", None)
+        project["pending_action"] = "process" if source_exists else "import"
+        project.update({
+            "status": "queued",
+            "stage": "queued" if source_exists else "import",
+            "progress": 0,
+            "batch_status": "queued",
+            "queue_position": position,
+            "message": "Nouvelle tentative en attente",
+        })
+        write_project(project)
+        retried += 1
+    if not retried:
+        raise HTTPException(409, "Aucune chanson en erreur ne peut être relancée dans cette file.")
+    background_tasks.add_task(process_persisted_batch, batch_id)
+    return {"accepted": True, "batch_id": batch_id, "retried": retried}
 
 
 @app.get("/api/projects/{project_id}")

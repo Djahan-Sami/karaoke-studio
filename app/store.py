@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,38 @@ BATCHES_DIR = Path(os.getenv("KARAOKE_BATCHES_DIR", PROJECTS_DIR.parent / "batch
 PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
 BATCHES_DIR.mkdir(parents=True, exist_ok=True)
+
+_WRITE_LOCKS_GUARD = threading.Lock()
+_WRITE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _write_lock(path: Path) -> threading.Lock:
+    key = os.path.normcase(str(path.resolve()))
+    with _WRITE_LOCKS_GUARD:
+        return _WRITE_LOCKS.setdefault(key, threading.Lock())
+
+
+def _atomic_write_json(target: Path, payload: dict[str, Any], prefix: str) -> None:
+    """Write JSON atomically and tolerate short-lived Windows file locks."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _write_lock(target):
+        fd, temporary = tempfile.mkstemp(prefix=prefix, suffix=".json", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(payload, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            for attempt in range(8):
+                try:
+                    os.replace(temporary, target)
+                    return
+                except PermissionError:
+                    if attempt == 7:
+                        raise
+                    time.sleep(0.025 * (attempt + 1))
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 def now_iso() -> str:
@@ -41,14 +75,7 @@ def write_project(project: dict[str, Any]) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     project["updated_at"] = now_iso()
     target = folder / "project.json"
-    fd, temporary = tempfile.mkstemp(prefix="project-", suffix=".json", dir=folder)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(project, handle, ensure_ascii=False, indent=2)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    _atomic_write_json(target, project, "project-")
 
 
 def batch_file(batch_id: str) -> Path:
@@ -65,14 +92,7 @@ def read_batch(batch_id: str) -> dict[str, Any]:
 def write_batch(batch: dict[str, Any]) -> None:
     batch["updated_at"] = now_iso()
     target = batch_file(batch["id"])
-    fd, temporary = tempfile.mkstemp(prefix="batch-", suffix=".json", dir=BATCHES_DIR)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(batch, handle, ensure_ascii=False, indent=2)
-        os.replace(temporary, target)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    _atomic_write_json(target, batch, "batch-")
 
 
 def list_batches() -> list[dict[str, Any]]:

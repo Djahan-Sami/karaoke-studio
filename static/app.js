@@ -94,6 +94,24 @@ function formatTime(seconds) {
   return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function friendlyProjectMessage(message) {
+  const value = String(message || '');
+  if (/WinError\s*5|PermissionError|Accès refusé/i.test(value)) {
+    return 'La sauvegarde a été interrompue par Windows. Vous pouvez relancer cette chanson.';
+  }
+  if (/HTTPSConnectionPool|Read timed out|timed out/i.test(value)) {
+    return 'YouTube n’a pas répondu à temps. Vous pouvez relancer l’import.';
+  }
+  if (/HTTP Error 403|403:\s*Forbidden/i.test(value)) {
+    return 'YouTube a refusé temporairement l’accès à cette vidéo. Réessayez plus tard ou avec une autre version.';
+  }
+  return value;
+}
+
+function counted(count, singular, plural = `${singular}s`) {
+  return `${count} ${count > 1 ? plural : singular}`;
+}
+
 async function api(url, options = {}) {
   const response = await fetch(url, options);
   if (!response.ok) {
@@ -141,7 +159,10 @@ async function loadActiveBatches() {
     $('#activeBatchesList').innerHTML = batches.map(batch => {
       const attention = batch.status === 'attention';
       const status = attention
-        ? `${batch.needs_review} projet(s) à vérifier`
+        ? [
+            batch.errors ? counted(batch.errors, 'erreur') : '',
+            batch.needs_review ? `${counted(batch.needs_review, 'projet')} à vérifier` : '',
+          ].filter(Boolean).join(' · ')
         : batch.active_title
           ? `${batch.active_title} · ${Number(batch.active_progress || 0)}%`
           : 'Traitement en cours';
@@ -165,14 +186,16 @@ async function loadRecentProjects() {
     $('#recentProjectsPanel').classList.toggle('hidden', projects.length === 0);
     $('#recentProjectCount').textContent = `${projects.length} récent${projects.length > 1 ? 's' : ''}`;
     $('#recentProjectsList').innerHTML = projects.map(project => {
-      const active = Boolean(project.pending_action) || ['queued', 'importing', 'processing', 'rendering'].includes(project.status);
+      const active = (!project.batch_id && Boolean(project.pending_action))
+        || ['queued', 'importing', 'processing', 'rendering'].includes(project.status)
+        || ['queued', 'processing', 'rendering'].includes(project.batch_status);
       const status = project.output_url ? 'MP4 prêt'
         : active ? `${project.message || 'Traitement en cours'} · ${Number(project.progress || 0)}%`
         : project.status === 'error' ? (project.batch_id ? 'Import interrompu · ouvrir pour les détails' : 'Import interrompu · nouvelle tentative possible')
         : project.export_quality?.ready ? 'Prêt à exporter'
         : 'À vérifier avant export';
       return `<div class="active-batch-card recent-project-card">
-        <a class="recent-project-main" href="/?project=${escapeHtml(project.id)}" title="${escapeHtml(project.message || project.title)}">
+        <a class="recent-project-main" href="/?project=${escapeHtml(project.id)}" title="${escapeHtml(friendlyProjectMessage(project.message) || project.title)}">
           <strong>${escapeHtml(project.title)}</strong>
           <small>${escapeHtml(status)}</small>
         </a>
@@ -320,12 +343,18 @@ function renderBatch() {
   const completed = projects.filter(project => project.output_url).length;
   const errors = projects.filter(project => project.batch_status === 'error').length;
   const reviews = projects.filter(project => project.batch_status === 'needs_review').length;
-  const active = projects.find(project => ['processing', 'rendering'].includes(project.batch_status));
+  const active = projects.find(project => ['queued', 'processing', 'rendering'].includes(project.batch_status));
+  $('#retryBatchButton').classList.toggle('hidden', errors === 0 || Boolean(active));
+  $('#retryBatchButton').disabled = false;
   $('#batchSummary').textContent = active
-    ? `${completed} sur ${projects.length} terminée(s) · ${active.title} est en cours`
+    ? `${completed}/${projects.length} MP4 prêt${completed > 1 ? 's' : ''} · ${active.title} est en cours`
     : completed === projects.length
-      ? `${completed} vidéo(s) MP4 prête(s)`
-      : `${completed} terminée(s) · ${errors} erreur(s) · ${reviews} à vérifier`;
+      ? `${counted(completed, 'vidéo')} MP4 prête${completed > 1 ? 's' : ''}`
+      : [
+          `${completed}/${projects.length} MP4 prêt${completed > 1 ? 's' : ''}`,
+          errors ? counted(errors, 'erreur') : '',
+          reviews ? `${reviews} à vérifier` : '',
+        ].filter(Boolean).join(' · ');
   $('#batchList').innerHTML = projects.map(project => {
     const status = project.output_url ? 'MP4 prêt'
       : project.batch_status === 'queued' ? `En attente · position ${project.queue_position || '?'}`
@@ -344,7 +373,7 @@ function renderBatch() {
         <div><small>Chanson ${project.batch_index} sur ${project.batch_total}</small><h3>${escapeHtml(title)}</h3></div>
         <span class="batch-status">${escapeHtml(status)}</span>
       </div>
-      <p>${escapeHtml(project.message || 'En attente')}</p>
+      <p>${escapeHtml(friendlyProjectMessage(project.message) || 'En attente')}</p>
       <div class="batch-progress"><span style="width:${progress}%"></span></div>
       <div class="batch-actions">
         ${project.output_url ? `<a class="batch-download" href="${escapeHtml(project.output_url)}" download>Télécharger le MP4 ↓</a>` : ''}
@@ -353,6 +382,24 @@ function renderBatch() {
     </article>`;
   }).join('');
 }
+
+$('#retryBatchButton').addEventListener('click', async () => {
+  if (!state.batchId) return;
+  const button = $('#retryBatchButton');
+  button.disabled = true;
+  button.textContent = 'Relance en cours…';
+  try {
+    const result = await api(`/api/batches/${state.batchId}/retry`, { method: 'POST' });
+    toast(`${counted(result.retried, 'chanson')} relancée${result.retried > 1 ? 's' : ''}.`);
+    button.textContent = 'Réessayer les erreurs';
+    await loadBatchProjects();
+    startBatchPolling();
+  } catch (error) {
+    button.disabled = false;
+    button.textContent = 'Réessayer les erreurs';
+    toast(error.message);
+  }
+});
 
 async function loadProject() {
   if (!state.project) return;
@@ -369,7 +416,7 @@ function renderProject() {
   const project = state.project;
   $('#newProjectButton').textContent = project.batch_id ? '← Retour à la file' : '← Nouvelle chanson';
   $('#projectTitle').textContent = project.title;
-  $('#progressMessage').textContent = project.message;
+  $('#progressMessage').textContent = friendlyProjectMessage(project.message);
   $('#progressPercent').textContent = `${project.progress || 0}%`;
   $('#progressBar').style.width = `${project.progress || 0}%`;
   const activeIndex = stageOrder.indexOf(project.stage);

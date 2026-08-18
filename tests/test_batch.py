@@ -5,12 +5,13 @@ import app.batch as batch
 
 def test_batch_continues_after_one_song_fails_and_exports_the_next(monkeypatch) -> None:
     projects = {
-        "first": {"id": "first", "status": "queued", "message": "", "batch_status": "queued"},
+        "first": {"id": "first", "status": "queued", "message": "", "batch_status": "queued", "pending_action": "import"},
         "second": {
             "id": "second",
             "status": "queued",
             "message": "",
             "batch_status": "queued",
+            "pending_action": "import",
             "lyrics_match": {"status": "matched"},
             "lyrics": [{
                 "text": "ligne fiable", "start": 1.0, "end": 2.0,
@@ -43,6 +44,8 @@ def test_batch_continues_after_one_song_fails_and_exports_the_next(monkeypatch) 
     assert events == ["import:first", "import:second", "render:second"]
     assert projects["first"]["batch_status"] == "error"
     assert projects["second"]["batch_status"] == "completed"
+    assert "pending_action" not in projects["first"]
+    assert "pending_action" not in projects["second"]
 
 
 def test_persisted_batch_only_resumes_unfinished_projects(monkeypatch) -> None:
@@ -64,3 +67,22 @@ def test_persisted_batch_only_resumes_unfinished_projects(monkeypatch) -> None:
     batch.process_persisted_batch("saved-batch")
 
     assert resumed == [[{"project_id": "waiting", "url": "https://youtu.be/waiting"}]]
+
+
+def test_resuming_batches_cleans_stale_terminal_actions(monkeypatch) -> None:
+    project = {
+        "id": "failed",
+        "batch_status": "error",
+        "pending_action": "import",
+    }
+    monkeypatch.setattr(batch, "list_batches", lambda: [{
+        "id": "saved-batch",
+        "project_ids": ["failed"],
+        "jobs": [{"project_id": "failed", "url": "https://youtu.be/failed"}],
+    }])
+    monkeypatch.setattr(batch, "read_project", lambda _project_id: project)
+    monkeypatch.setattr(batch, "write_project", lambda value: project.update(value))
+
+    batch.resume_persisted_batches()
+
+    assert "pending_action" not in project

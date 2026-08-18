@@ -48,12 +48,16 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
                 import_youtube_source(project_id, job["url"])
             project = read_project(project_id)
             if project.get("status") != "ready":
+                project.pop("pending_action", None)
+                project.pop("pending_variant", None)
                 project["batch_status"] = "error"
                 write_project(project)
                 continue
 
             quality = export_quality(project)
             if not quality["ready"]:
+                project.pop("pending_action", None)
+                project.pop("pending_variant", None)
                 project["batch_status"] = "needs_review"
                 project["message"] = "Export suspendu : " + quality["blockers"][0]
                 write_project(project)
@@ -64,6 +68,8 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
             write_project(project)
             render_project(project_id, "clean")
             project = read_project(project_id)
+            project.pop("pending_action", None)
+            project.pop("pending_variant", None)
             project["batch_status"] = "completed" if project.get("output_url") else "error"
             write_project(project)
         except Exception as exc:
@@ -76,6 +82,8 @@ def process_youtube_batch(jobs: list[dict[str, str]]) -> None:
                     "message": str(exc),
                     "error": type(exc).__name__,
                 })
+                project.pop("pending_action", None)
+                project.pop("pending_variant", None)
                 write_project(project)
             except FileNotFoundError:
                 pass
@@ -119,6 +127,22 @@ def process_persisted_batch(batch_id: str) -> None:
 def resume_persisted_batches() -> None:
     for batch in list_batches():
         batch_id = str(batch.get("id") or "")
+        for project_id in batch.get("project_ids") or []:
+            try:
+                project = read_project(str(project_id))
+            except FileNotFoundError:
+                continue
+            changed = False
+            if project.get("output_url") and project.get("batch_status") != "completed":
+                project["batch_status"] = "completed"
+                changed = True
+            if project.get("batch_status") in {"completed", "error", "needs_review"}:
+                if project.pop("pending_action", None) is not None:
+                    changed = True
+                if project.pop("pending_variant", None) is not None:
+                    changed = True
+            if changed:
+                write_project(project)
         if not batch_id or not _pending_jobs(batch):
             continue
         worker = threading.Thread(
