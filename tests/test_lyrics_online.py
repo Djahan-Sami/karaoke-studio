@@ -1,6 +1,7 @@
 from app.lyrics_online import (
     _adapt_numeric_variants,
     _plain_lines,
+    expand_lyrics_structure,
     align_plain_lyrics,
     find_online_lyrics,
     improve_lyrics,
@@ -131,6 +132,89 @@ Titre 3
 Artiste 3
 Deuxième ligne"""
     assert _plain_lines(text) == ["Première ligne", "Deuxième ligne"]
+
+
+def test_explicit_chorus_x2_is_expanded_before_alignment() -> None:
+    lines, structure = expand_lyrics_structure("""[Couplet 1]
+Une ligne
+[Refrain x2]
+Le refrain commence
+Le refrain continue
+[Couplet 2]
+La suite""")
+    assert lines == [
+        "Une ligne",
+        "Le refrain commence",
+        "Le refrain continue",
+        "Le refrain commence",
+        "Le refrain continue",
+        "La suite",
+    ]
+    assert structure["expanded_repetition_count"] == 2
+    assert structure["repetitions"] == [{
+        "type": "section",
+        "label": "Refrain",
+        "repeat_count": 2,
+        "line_count": 2,
+    }]
+
+
+def test_standalone_bis_repeats_the_current_section() -> None:
+    lines, structure = expand_lyrics_structure("""Refrain
+Encore une fois
+Puis une autre
+(bis)""")
+    assert lines == ["Encore une fois", "Puis une autre", "Encore une fois", "Puis une autre"]
+    assert structure["expanded_repetition_count"] == 2
+
+
+def test_common_repeat_notations_are_understood() -> None:
+    assert _plain_lines("Refrain (x2)\nEncore") == ["Encore", "Encore"]
+    assert _plain_lines("[Chorus 3x]\nAgain") == ["Again", "Again", "Again"]
+    assert _plain_lines("La même phrase (2 fois)") == ["La même phrase", "La même phrase"]
+
+
+def test_inline_x3_repeats_only_its_lyric_line() -> None:
+    lines, structure = expand_lyrics_structure("La la la (x3)")
+    assert lines == ["La la la", "La la la", "La la la"]
+    assert structure["expanded_repetition_count"] == 2
+
+
+def test_expanded_refrain_occurrences_are_sent_to_acoustic_alignment(monkeypatch) -> None:
+    project = {
+        "id": "repeated-chorus",
+        "title": "Titre",
+        "language": "fr",
+        "audio": {"duration": 30},
+        "files": {"vocals": "vocals.wav"},
+        "lyrics": [],
+    }
+    captured: list[dict] = []
+
+    def fake_alignment(lines, *_args):
+        captured.extend(lines)
+        aligned = []
+        for index, line in enumerate(lines):
+            start = 2.0 + index * 5
+            aligned.append({
+                **line,
+                "start": start,
+                "end": start + 1,
+                "words": [{"text": "Encore", "start": start, "end": start + 1, "score": 0.9}],
+                "timing_status": "reliable",
+                "timing_issues": [],
+            })
+        return aligned, {
+            "status": "aligned", "engine": "global-ctc", "aligned_lines": len(lines),
+            "total_lines": len(lines), "skipped_lines": [], "acoustic_score": 0.9,
+        }
+
+    monkeypatch.setattr("app.global_alignment.global_force_align_lyrics", fake_alignment)
+    improved = improve_lyrics(project, "[Refrain x2]\nEncore")
+    assert [line["text"] for line in captured] == ["Encore", "Encore"]
+    assert [line["section_repeat"] for line in captured] == [1, 2]
+    assert improved["lyrics_structure"]["expanded_repetition_count"] == 1
+    assert "répétée" in improved["lyrics_match"]["message"]
 
 
 def test_supplied_text_is_saved_as_matched_lyrics() -> None:

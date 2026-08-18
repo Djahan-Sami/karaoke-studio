@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=14">
+  <link rel="stylesheet" href="/static/style.css?v=15">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -190,11 +190,19 @@
             <span class="remix-callout-action">Coller les paroles →</span>
           </button>
           <div id="timingReviewBox" class="timing-review-box hidden">
-            <strong>Ces paroles ne semblent pas correspondre entièrement à l’enregistrement.</strong>
+            <div class="timing-review-heading">
+              <strong id="timingReviewTitle">Vérification ciblée des timings</strong>
+              <div id="timingReviewBadges"></div>
+            </div>
             <p id="timingReviewSummary"></p>
+            <div class="timing-review-legend">
+              <span><i class="unreliable"></i>À corriger : l’export reste bloqué</span>
+              <span><i class="review"></i>À écouter : le repère est plausible</span>
+            </div>
             <ul id="timingReviewLines"></ul>
+            <small class="timing-review-help">Cliquez sur un signalement pour revenir deux secondes avant la phrase.</small>
             <div class="timing-review-actions">
-              <button id="reviewLyricsButton" class="secondary-button">Corriger les lignes signalées</button>
+              <button id="reviewLyricsButton" class="secondary-button">Remplacer le texte complet</button>
               <button id="validateTimingsButton" class="ghost-button">J’ai écouté et validé les timings</button>
             </div>
           </div>
@@ -202,7 +210,7 @@
             <div class="paste-match-intro">
               <strong>Adapter les paroles à cette version</strong>
               <p>Conçu pour les remix, versions live, reprises et montages différents de l’original. Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
-              <small>Supprimez les couplets absents et répétez les refrains comme ils apparaissent. Le temps écoulé sera affiché pendant la synchronisation.</small>
+              <small>Les indications « x2 » et « bis » sont développées automatiquement. Pour une version live ou remix, retirez seulement les passages réellement absents.</small>
             </div>
             <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
             <div class="paste-match-actions">
@@ -214,6 +222,9 @@
             <p>Aucune parole n'a encore été reconnue.</p>
             <textarea id="pasteLyrics" placeholder="Collez les paroles ici, une ligne par phrase…"></textarea>
             <button id="distributeButton" class="secondary-button">Créer un timing initial</button>
+          </div>
+          <div id="lyricsEditorHead" class="lyrics-editor-head hidden">
+            <span>Début</span><span>Fin</span><span>Paroles</span><span>État</span><span></span>
           </div>
           <div id="lyricsEditor" class="lyrics-editor"></div>
           <div id="editorActions" class="editor-actions hidden">
@@ -228,6 +239,6 @@
   </main>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=21" defer></script>
+  <script src="/static/app.js?v=22" defer></script>
 </body>
 </html>

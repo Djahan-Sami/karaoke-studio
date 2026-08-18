@@ -4,6 +4,54 @@ from statistics import mean
 from typing import Any
 
 
+def _review_guidance(issues: list[str], status: str) -> tuple[str, str]:
+    joined = " ".join(issues)
+    if "Ligne non retrouvée" in joined:
+        return (
+            "Passage non retrouvé dans la voix",
+            "Vérifiez le texte de cette version, puis placez le début et la fin de la ligne.",
+        )
+    if "Chevauche" in joined:
+        return (
+            "Deux phrases se chevauchent",
+            "Corrigez la fin de la phrase précédente ou le début de celle-ci.",
+        )
+    if "Durée de ligne invalide" in joined:
+        return (
+            "Début et fin incohérents",
+            "La fin doit être placée après le début de la phrase.",
+        )
+    if "Aucun timing mot à mot" in joined:
+        return (
+            "Surlignage mot à mot indisponible",
+            "Écoutez cette phrase et vérifiez au minimum son début et sa fin.",
+        )
+    if "Une seule piste audio" in joined:
+        return (
+            "Repère acoustique à confirmer",
+            "Écoutez le passage : le mix et la voix isolée n’ont pas confirmé exactement le même repère.",
+        )
+    if "Signal acoustique faible" in joined:
+        return (
+            "Voix difficile à distinguer",
+            "Écoutez le passage, particulièrement si la voix est couverte par les instruments ou les chœurs.",
+        )
+    if "étirées" in joined or "trois secondes" in joined:
+        return (
+            "Un mot semble durer trop longtemps",
+            "Vérifiez surtout la fin de la phrase et le dernier mot.",
+        )
+    if "comprimées" in joined:
+        return (
+            "Trop de mots dans un intervalle court",
+            "Vérifiez le début et la fin de cette phrase.",
+        )
+    return (
+        "Timing à corriger" if status == "unreliable" else "Timing à écouter",
+        "Écoutez ce passage et ajustez son début ou sa fin si nécessaire.",
+    )
+
+
 def analyze_alignment_quality(lines: list[dict[str, Any]]) -> dict[str, Any]:
     """Detect suspicious timing without pretending to measure absolute accuracy."""
     reports: list[dict[str, Any]] = []
@@ -138,6 +186,25 @@ def export_quality(project: dict[str, Any]) -> dict[str, Any]:
     # Keep the payload concise and deterministic for the API and the interface.
     blockers = list(dict.fromkeys(blockers))
     word_lines = sum(bool(line.get("words")) for line in lines)
+    review_items: list[dict[str, Any]] = []
+    for report in timing["lines"]:
+        if report["status"] == "reliable":
+            continue
+        line_index = int(report["index"])
+        line = lines[line_index]
+        reason, action = _review_guidance(list(report["issues"]), str(report["status"]))
+        review_items.append({
+            "index": line_index,
+            "line_number": line_index + 1,
+            "text": report["text"],
+            "status": report["status"],
+            "reason": reason,
+            "action": action,
+            "issues": report["issues"],
+            "section": line.get("section"),
+            "section_repeat": line.get("section_repeat"),
+            "section_repeat_count": line.get("section_repeat_count"),
+        })
     return {
         "ready": not blockers,
         "blockers": blockers,
@@ -145,4 +212,5 @@ def export_quality(project: dict[str, Any]) -> dict[str, Any]:
         "word_timing_coverage": round(word_lines / len(lines), 3) if lines else 0.0,
         "manual_validation": manual_validation,
         "manual_validation_allowed": bool(lines) and not invalid_count and not overlap_count,
+        "review_items": review_items,
     }

@@ -20,6 +20,24 @@ USER_AGENT = (
 )
 LRC_TIMESTAMP = re.compile(r"\[(\d{1,3}):(\d{2}(?:\.\d{1,3})?)\]")
 SECTION_LINE = re.compile(r"^\s*\[[^]]+]\s*$")
+BRACKETED_SECTION = re.compile(r"^\s*[\[(](?P<label>[^\])]+)[\])]\s*(?P<tail>.*)$")
+NAMED_SECTION = re.compile(
+    r"^\s*(?P<label>(?:pré[- ]?refrain|pre[- ]?chorus|refrain|chorus|couplet|verse|pont|bridge|intro|outro)"
+    r"(?:\s+\d+)?)\s*(?P<tail>(?:[\[(]?\s*(?:[x×]\s*\d+|\d+\s*[x×]|\d+\s*fois|bis)\s*[\])]?)?)\s*:?\s*$",
+    re.IGNORECASE,
+)
+REPEAT_TOKEN = re.compile(
+    r"(?:[x×]\s*(?P<count>\d+)|(?P<count_before>\d+)\s*[x×]|(?P<times>\d+)\s*fois|\bbis\b)",
+    re.IGNORECASE,
+)
+STANDALONE_REPEAT = re.compile(
+    r"^\s*(?:[\[(]\s*)?(?:[x×]\s*(?P<count>\d+)|(?P<count_before>\d+)\s*[x×]|(?P<times>\d+)\s*fois|bis)(?:\s*[\])])?\s*$",
+    re.IGNORECASE,
+)
+INLINE_REPEAT = re.compile(
+    r"^(?P<text>.+?)\s*[\[(]\s*(?:[x×]\s*(?P<count>\d+)|(?P<count_before>\d+)\s*[x×]|(?P<times>\d+)\s*fois|bis)\s*[\])]\s*$",
+    re.IGNORECASE,
+)
 TITLE_NOISE = re.compile(
     r"\s*[\[(][^\])]*(?:official|officiel|lyrics?|paroles|audio|video|clip|visuali[sz]er|"
     r"remaster(?:ed|is[ée]e?)?|(?:version\s+)?live|acousti(?:c|que)|radio\s+edit|remix|instrumental)"
@@ -462,12 +480,12 @@ def parse_lrc(text: str, total_duration: float = 0) -> list[dict[str, Any]]:
     return lines
 
 
-def _plain_lines(text: str) -> list[str]:
-    lines: list[str] = []
+def _source_rows(text: str) -> list[str]:
+    rows: list[str] = []
     genius_suggestions_remaining = 0
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        if not line or SECTION_LINE.match(line) or line.lstrip().startswith("*******"):
+        if line.lstrip().startswith("*******"):
             continue
         if _normalize(line) == "youmightalsolike":
             # A plain-text copy from Genius can contain three recommendations
@@ -477,8 +495,116 @@ def _plain_lines(text: str) -> list[str]:
         if genius_suggestions_remaining:
             genius_suggestions_remaining -= 1
             continue
-        lines.append(line)
-    return lines
+        rows.append(line)
+    return rows
+
+
+def _repeat_count(value: str) -> int:
+    match = REPEAT_TOKEN.search(value)
+    if not match:
+        return 1
+    groups = match.groupdict()
+    count = int(groups.get("count") or groups.get("count_before") or groups.get("times") or 2)
+    return max(1, min(count, 4))
+
+
+def expand_lyrics_structure(text: str) -> tuple[list[str], dict[str, Any]]:
+    """Expand explicit section and line repetitions without inventing lyrics."""
+    expanded: list[str] = []
+    sections: list[dict[str, Any]] = []
+    repetitions: list[dict[str, Any]] = []
+    current_label = "Paroles"
+    current_lines: list[str] = []
+    current_repeat = 1
+    explicit_section = False
+
+    def flush() -> None:
+        nonlocal current_lines, current_repeat
+        if not current_lines:
+            return
+        start_index = len(expanded)
+        for _ in range(current_repeat):
+            expanded.extend(current_lines)
+        sections.append({
+            "label": current_label,
+            "source_lines": len(current_lines),
+            "repeat_count": current_repeat,
+            "expanded_start": start_index,
+            "expanded_lines": len(current_lines) * current_repeat,
+        })
+        if current_repeat > 1:
+            repetitions.append({
+                "type": "section",
+                "label": current_label,
+                "repeat_count": current_repeat,
+                "line_count": len(current_lines),
+            })
+        current_lines = []
+        current_repeat = 1
+
+    for line in _source_rows(text):
+        if not line:
+            if current_lines and not explicit_section:
+                flush()
+            continue
+        standalone = STANDALONE_REPEAT.match(line)
+        if standalone and current_lines:
+            current_repeat = max(current_repeat, _repeat_count(line))
+            continue
+        section = BRACKETED_SECTION.match(line) or NAMED_SECTION.match(line)
+        if section:
+            flush()
+            raw_label = str(section.group("label") or "Paroles").strip()
+            tail = str(section.groupdict().get("tail") or "")
+            current_repeat = _repeat_count(f"{raw_label} {tail}")
+            cleaned_label = REPEAT_TOKEN.sub("", raw_label)
+            current_label = re.sub(r"[\[\]()]", "", cleaned_label).strip(" :-–—") or "Paroles"
+            explicit_section = True
+            continue
+        inline = INLINE_REPEAT.match(line)
+        if inline:
+            lyric = str(inline.group("text") or "").strip()
+            count = _repeat_count(line)
+            current_lines.extend([lyric] * count)
+            repetitions.append({
+                "type": "line",
+                "label": lyric,
+                "repeat_count": count,
+                "line_count": 1,
+            })
+            continue
+        current_lines.append(line)
+    flush()
+    return expanded, {
+        "sections": sections,
+        "repetitions": repetitions,
+        "source_line_count": sum(section["source_lines"] for section in sections),
+        "expanded_line_count": len(expanded),
+        "expanded_repetition_count": sum(
+            (item["repeat_count"] - 1) * item["line_count"] for item in repetitions
+        ),
+    }
+
+
+def _plain_lines(text: str) -> list[str]:
+    return expand_lyrics_structure(text)[0]
+
+
+def _annotate_lyrics_structure(lines: list[dict[str, Any]], structure: dict[str, Any]) -> None:
+    for section in structure.get("sections") or []:
+        start = int(section.get("expanded_start") or 0)
+        source_count = int(section.get("source_lines") or 0)
+        repeat_count = int(section.get("repeat_count") or 1)
+        for repeat_index in range(repeat_count):
+            for local_index in range(source_count):
+                line_index = start + repeat_index * source_count + local_index
+                if line_index >= len(lines):
+                    continue
+                lines[line_index].update({
+                    "section": str(section.get("label") or "Paroles"),
+                    "section_repeat": repeat_index + 1,
+                    "section_repeat_count": repeat_count,
+                })
 
 
 def align_plain_lyrics(
@@ -610,10 +736,19 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
     duration = float((project.get("audio") or {}).get("duration") or 0)
     alignment_meta: dict[str, Any] | None = None
     quality: dict[str, Any] | None = None
+    structural_text = LRC_TIMESTAMP.sub("", str(source.get("text") or ""))
+    _, lyrics_structure = expand_lyrics_structure(structural_text)
     transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
     if source["kind"] == "synced":
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)
+        structured_lines = _plain_lines(structural_text)
+        parsed_lines = [str(line.get("text") or "") for line in matched]
+        if (
+            len(parsed_lines) != len(structured_lines)
+            or any(_normalize(left) != _normalize(right) for left, right in zip(parsed_lines, structured_lines, strict=True))
+        ):
+            matched, _ = align_plain_lyrics(structural_text, transcription, duration)
         alignment_meta = {
             "status": "aligned",
             "engine": "catalog-lrc",
@@ -623,6 +758,8 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         }
     else:
         matched, confidence = align_plain_lyrics(str(source["text"]), transcription, duration)
+
+    _annotate_lyrics_structure(matched, lyrics_structure)
 
     # Catalogue timestamps belong to the catalogue recording.  Always replace
     # them with an acoustic alignment against this exact file (live, remix,
@@ -687,6 +824,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
 
     project.setdefault("lyrics_transcribed", project.get("lyrics") or [])
     project["lyrics"] = matched
+    project["lyrics_structure"] = lyrics_structure
     project["trusted_lyrics_text"] = "\n".join(
         _plain_lines(LRC_TIMESTAMP.sub("", str(source.get("text") or supplied_text or "")))
     )
@@ -705,6 +843,7 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
         "source_url": source.get("source_url"),
         "alignment": alignment_meta,
         "quality": quality,
+        "structure": lyrics_structure,
         "suggested_sources": suggested_lyrics_sources(project),
         "version_adaptations": version_adaptations,
         "message": (
@@ -713,6 +852,9 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
             else f"Synchronisation appliquée : {soft_review_count} timing(s) restent à vérifier."
             if soft_review_count
             else (
+                f"{lyrics_structure['expanded_repetition_count']} ligne(s) répétée(s) automatiquement puis synchronisée(s) avec cet audio."
+                if lyrics_structure.get("expanded_repetition_count")
+                else
                 f"Paroles déjà synchronisées trouvées avec {source['provider']}."
                 if synchronized_from_catalog
                 else f"Paroles trouvées avec {source['provider']} et synchronisées avec cet audio."

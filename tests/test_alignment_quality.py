@@ -97,3 +97,25 @@ def test_preview_separation_can_never_be_exported() -> None:
     quality = export_quality(project)
     assert quality["ready"] is False
     assert any("mode de secours" in blocker for blocker in quality["blockers"])
+
+
+def test_review_item_explains_problem_and_expected_action() -> None:
+    project = {
+        "lyrics_match": {"status": "review"},
+        "lyrics": [{
+            "text": "Le refrain",
+            "start": 10.0,
+            "end": 12.0,
+            "words": [],
+            "timing_status": "unreliable",
+            "timing_issues": ["Ligne non retrouvée dans l’audio"],
+            "section": "Refrain",
+            "section_repeat": 2,
+            "section_repeat_count": 2,
+        }],
+    }
+    item = export_quality(project)["review_items"][0]
+    assert item["reason"] == "Passage non retrouvé dans la voix"
+    assert "placez le début et la fin" in item["action"]
+    assert item["section"] == "Refrain"
+    assert item["section_repeat"] == 2

@@ -219,11 +219,32 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .remix-callout strong { color: white; font-size: 13px; }
 .remix-callout small { color: #aeb8ca; font-size: 10px; line-height: 1.4; }
 .remix-callout-action { color: var(--cyan); font-size: 11px; font-weight: 800; white-space: nowrap; }
-.timing-review-box { padding: 14px; border-bottom: 1px solid rgba(255,180,80,.25); background: rgba(255,156,70,.09); }
+.timing-review-box { padding: 14px; border-bottom: 1px solid rgba(255,180,80,.25); background: rgba(255,156,70,.07); }
+.timing-review-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .timing-review-box strong { color: #ffc477; font-size: 12px; }
 .timing-review-box p { margin: 6px 0 8px; color: #c5ccda; font-size: 11px; line-height: 1.45; }
-.timing-review-box ul { max-height: 110px; margin: 0 0 10px; padding-left: 20px; overflow-y: auto; color: #9da7bd; font-size: 10px; }
-.timing-review-box .secondary-button { width: 100%; }
+.timing-review-heading > div { display: flex; gap: 5px; }
+.timing-review-heading span { padding: 4px 7px; border-radius: 20px; font-size: 9px; font-weight: 800; }
+.timing-review-heading .unreliable-count { color: #ff9b8f; background: rgba(255,90,70,.13); }
+.timing-review-heading .review-count { color: #ffc477; background: rgba(255,180,80,.13); }
+.timing-review-legend { display: flex; flex-wrap: wrap; gap: 7px 13px; margin: 9px 0; color: #9da7bd; font-size: 9px; }
+.timing-review-legend span { display: flex; align-items: center; gap: 5px; }
+.timing-review-legend i { width: 7px; height: 7px; border-radius: 50%; }
+.timing-review-legend i.unreliable { background: #ff765c; }
+.timing-review-legend i.review { background: #ffb35c; }
+.timing-review-box ul { display: grid; gap: 6px; max-height: 235px; margin: 0 0 7px; padding: 0; overflow-y: auto; list-style: none; }
+.timing-review-item { width: 100%; display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 9px 10px; color: var(--text); text-align: left; border: 1px solid rgba(255,255,255,.07); border-radius: 9px; background: rgba(7,11,22,.42); cursor: pointer; }
+.timing-review-item:hover { border-color: rgba(255,180,80,.35); background: rgba(255,180,80,.07); }
+.timing-review-item .signal-dot { width: 7px; height: 7px; border-radius: 50%; background: #ffb35c; }
+.timing-review-item.unreliable .signal-dot { background: #ff765c; }
+.timing-review-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.timing-review-copy strong { overflow: hidden; color: #f3f5fa; text-overflow: ellipsis; white-space: nowrap; }
+.timing-review-copy span { overflow: hidden; color: #b5bdd0; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.timing-review-copy small { color: #7f899f; font-size: 9px; line-height: 1.35; }
+.timing-review-jump { color: var(--cyan); font-size: 9px; font-style: normal; font-weight: 800; white-space: nowrap; }
+.timing-review-help { display: block; margin-bottom: 10px; color: #7f899f; font-size: 9px; }
+.timing-review-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.timing-review-actions button { flex: 1; text-align: center; }
 .timing-review-box .more-lines { color: #ffc477; font-weight: 700; }
 .paste-match-box { padding: 14px; border-bottom: 1px solid var(--line); background: rgba(7,11,22,.45); }
 .paste-match-intro { margin-bottom: 12px; padding: 12px 14px; border: 1px solid rgba(88,224,219,.18); border-radius: 10px; background: rgba(88,224,219,.055); }
@@ -237,8 +258,9 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .empty-lyrics textarea { min-height: 210px; resize: vertical; padding: 13px; line-height: 1.6; }
 .secondary-button { color: #07121d; background: var(--cyan); padding: 11px 16px; }
 .empty-lyrics .secondary-button { width: 100%; margin-top: 10px; }
+.lyrics-editor-head { display: grid; grid-template-columns: 64px 64px minmax(0,1fr) 72px 30px; gap: 7px; padding: 7px 13px; color: #69738a; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; }
 .lyrics-editor { max-height: 445px; overflow-y: auto; }
-.lyric-row { display: grid; grid-template-columns: 64px 64px 1fr 30px; gap: 7px; align-items: center; padding: 10px 13px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.lyric-row { display: grid; grid-template-columns: 64px 64px minmax(0,1fr) 72px 30px; gap: 7px; align-items: center; padding: 10px 13px; border-bottom: 1px solid rgba(255,255,255,.06); }
 .lyric-row input { height: 36px; margin: 0; padding: 0 8px; }
 .lyric-row .time { color: var(--cyan); text-align: center; font-size: 12px; }
 .lyric-row .delete-line { padding: 4px; color: #6d758a; border: 0; background: transparent; cursor: pointer; font-size: 18px; }
@@ -246,6 +268,9 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
 .lyric-row.timing-review { box-shadow: inset 3px 0 #ffb35c; background: rgba(255,156,70,.045); }
 .lyric-row.timing-unreliable { box-shadow: inset 3px 0 #ff765c; background: rgba(255,90,70,.055); }
 .lyric-row.timing-unverified { box-shadow: inset 3px 0 #ff765c; background: rgba(255,90,70,.055); }
+.timing-flag { padding: 6px 5px; color: #778096; border: 0; border-radius: 7px; background: rgba(255,255,255,.035); cursor: default; font-size: 9px; font-weight: 800; }
+.timing-flag.review { color: #ffc477; background: rgba(255,180,80,.1); cursor: pointer; }
+.timing-flag.unreliable { color: #ff9b8f; background: rgba(255,90,70,.1); cursor: pointer; }
 .editor-actions { display: flex; align-items: center; justify-content: space-between; padding: 14px; border-top: 1px solid var(--line); }
 .video-result { display: block; width: fit-content; margin: 18px auto; padding: 13px 20px; border-radius: 12px; color: #10131e; background: var(--yellow); text-decoration: none; font-weight: 700; }
 .toast { position: fixed; right: 25px; bottom: 25px; z-index: 10; max-width: 350px; padding: 14px 18px; border-radius: 12px; color: white; background: #1a2642; box-shadow: 0 15px 50px #0008; }
@@ -281,7 +306,8 @@ audio { width: calc(100% - 32px); margin: 16px; accent-color: var(--yellow); }
   .progress-card { gap: 12px; padding: 17px; }
   .disc { display: none; }
   .steps span { font-size: 9px; }
-  .lyric-row { grid-template-columns: 58px 58px 1fr 25px; }
+  .lyrics-editor-head, .lyric-row { grid-template-columns: 50px 50px minmax(0,1fr) 60px 25px; gap: 5px; padding-right: 8px; padding-left: 8px; }
+  .timing-review-actions { align-items: stretch; flex-direction: column; }
   .fidelity-box { align-items: flex-start; flex-direction: column; }
   .lyrics-match-tools { grid-template-columns: 1fr 1fr; }
   .lyrics-match-tools > div { grid-column: 1 / -1; }

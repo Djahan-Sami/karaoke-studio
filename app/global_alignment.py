@@ -498,14 +498,18 @@ def global_force_align_lyrics(
             continue
         word_score = round(float(candidate.get("score") or 0), 3)
         words = [dict(word, score=word_score) for word in candidate["words"]]
-        aligned.append({
+        aligned_line = {
             "text": str(source.get("text") or "").strip(),
             "start": round(float(candidate["start"]), 3),
             "end": round(float(candidate["end"]), 3),
             "words": words,
             "timing_status": "reliable" if candidate.get("agreement") is not None and word_score >= 0.35 else "review",
             "timing_issues": [] if candidate.get("agreement") is not None else ["Une seule piste audio confirme ce passage"],
-        })
+        }
+        for key in ("section", "section_repeat", "section_repeat_count"):
+            if key in source:
+                aligned_line[key] = source[key]
+        aligned.append(aligned_line)
 
     _place_unresolved_runs(aligned, selected)
 

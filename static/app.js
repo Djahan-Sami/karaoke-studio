@@ -496,42 +496,94 @@ function renderEditor() {
   const review = state.project.lyrics_alignment_review;
   const exportQuality = state.project.export_quality || {};
   const timingReport = exportQuality.timing || match.quality || {};
-  const timingUnverified = !exportQuality.ready && !exportQuality.manual_validation;
-  const timingNeedsReview = timingUnverified && (
+  const globalTimingUnverified = !exportQuality.ready && !exportQuality.manual_validation;
+  const timingNeedsReview = globalTimingUnverified && (
     review || Number(timingReport.unreliable_count || 0) || Number(timingReport.review_count || 0)
     || ['version_mismatch', 'alignment_failed', 'low_confidence', 'not_found', 'error', 'manual_review'].includes(match.status)
   );
+  const reviewItems = exportQuality.review_items || [];
+  const issueByIndex = new Map(reviewItems.map(item => [Number(item.index), item]));
+  const unreliableCount = Number(timingReport.unreliable_count || 0);
+  const softReviewCount = Number(timingReport.review_count || 0);
   $('#timingReviewBox').classList.toggle('hidden', !timingNeedsReview);
   $('#validateTimingsButton').disabled = !exportQuality.manual_validation_allowed;
   $('#validateTimingsButton').title = exportQuality.manual_validation_allowed
     ? 'À utiliser uniquement après écoute complète des passages signalés.'
     : 'Corrigez d’abord les durées invalides et les chevauchements entre lignes.';
   if (timingNeedsReview) {
-    const matchedLines = review?.matched_lines ?? Math.max(0, lines.length - Number(timingReport.unreliable_count || 0));
-    const totalLines = review?.total_lines ?? lines.length;
-    $('#timingReviewSummary').textContent = review
-      ? `${matchedLines} ligne(s) synchronisée(s) précisément sur ${totalLines}. Les autres utilisent bien le texte trouvé ou collé, avec un timing de secours à vérifier.`
-      : (exportQuality.blockers || []).join(' ');
-    const unmatched = review?.unmatched_lines || [];
-    const remaining = Math.max(0, unmatched.length - 8);
-    $('#timingReviewLines').innerHTML = unmatched.slice(0, 8).map(line => `<li>${escapeHtml(line)}</li>`).join('')
-      + (remaining ? `<li class="more-lines">… et ${remaining} autre(s) ligne(s)</li>` : '');
+    $('#timingReviewTitle').textContent = reviewItems.length
+      ? `${reviewItems.length} passage${reviewItems.length > 1 ? 's' : ''} demande${reviewItems.length > 1 ? 'nt' : ''} votre attention`
+      : 'Les paroles doivent être vérifiées avant l’export';
+    $('#timingReviewBadges').innerHTML = [
+      unreliableCount ? `<span class="unreliable-count">${unreliableCount} à corriger</span>` : '',
+      softReviewCount ? `<span class="review-count">${softReviewCount} à écouter</span>` : '',
+    ].join('');
+    $('#timingReviewSummary').textContent = unreliableCount
+      ? 'Les passages rouges n’ont pas été localisés avec assez de certitude. L’export reste bloqué pour éviter un karaoké décalé.'
+      : softReviewCount
+        ? 'Les passages orange ont un repère plausible, mais une écoute rapide est recommandée avant l’export.'
+        : (exportQuality.blockers || []).join(' ');
+    $('#timingReviewLines').innerHTML = reviewItems.map(item => {
+      const repeated = Number(item.section_repeat_count || 1) > 1
+        ? ` · ${escapeHtml(item.section || 'Section')} ${item.section_repeat}/${item.section_repeat_count}`
+        : item.section ? ` · ${escapeHtml(item.section)}` : '';
+      const label = item.status === 'unreliable' ? 'À corriger' : 'À écouter';
+      return `<li><button class="timing-review-item ${item.status}" data-line-index="${item.index}">
+        <i class="signal-dot" aria-hidden="true"></i>
+        <span class="timing-review-copy">
+          <strong>Ligne ${item.line_number}${repeated} · ${label}</strong>
+          <span>${escapeHtml(item.text)}</span>
+          <small>${escapeHtml(item.reason)} ${escapeHtml(item.action)}</small>
+        </span>
+        <em class="timing-review-jump">Écouter →</em>
+      </button></li>`;
+    }).join('');
   }
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
+  $('#lyricsEditorHead').classList.toggle('hidden', lines.length === 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
-  const reviewCount = Number(review?.unmatched_lines?.length || timingReport.unreliable_count || timingReport.review_count || 0);
-  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${timingUnverified ? ' · non vérifié' : (reviewCount ? ` · ${reviewCount} à vérifier` : '')}`;
+  const attentionLabel = [
+    unreliableCount ? `${unreliableCount} à corriger` : '',
+    softReviewCount ? `${softReviewCount} à écouter` : '',
+  ].filter(Boolean).join(' · ');
+  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${attentionLabel ? ` · ${attentionLabel}` : (globalTimingUnverified ? ' · vérification requise' : '')}`;
   const editor = $('#lyricsEditor');
   if (editor.dataset.version === state.project.updated_at) return;
   editor.dataset.version = state.project.updated_at;
-  editor.innerHTML = lines.map((line, index) => `
-    <div class="lyric-row ${timingUnverified ? 'timing-unverified' : (line.timing_status === 'unreliable' ? 'timing-unreliable' : (line.timing_status === 'review' ? 'timing-review' : ''))}" data-index="${index}" title="${timingUnverified ? 'Timing non vérifié pour cette version' : escapeHtml((line.timing_issues || []).join(' · '))}">
+  editor.innerHTML = lines.map((line, index) => {
+    const item = issueByIndex.get(index);
+    const status = item?.status || line.timing_status || '';
+    const rowClass = status === 'unreliable' ? 'timing-unreliable'
+      : status === 'review' ? 'timing-review'
+      : globalTimingUnverified && ['version_mismatch', 'alignment_failed', 'low_confidence'].includes(match.status) ? 'timing-unverified'
+      : '';
+    const flag = status === 'unreliable' ? 'À corriger' : status === 'review' ? 'À écouter' : 'OK';
+    const detail = item ? `${item.reason} ${item.action}` : (line.timing_issues || []).join(' · ');
+    return `
+    <div class="lyric-row ${rowClass}" data-index="${index}" title="${escapeHtml(detail)}">
       <input class="time start" type="number" min="0" step="0.1" value="${Number(line.start || 0).toFixed(1)}" aria-label="Début">
       <input class="time end" type="number" min="0" step="0.1" value="${Number(line.end || 0).toFixed(1)}" aria-label="Fin">
       <input class="text" type="text" value="${escapeHtml(line.text)}" aria-label="Paroles">
+      <button class="timing-flag ${status}" data-line-index="${index}" title="${escapeHtml(detail)}">${flag}</button>
       <button class="delete-line" title="Supprimer">×</button>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
+
+function jumpToTimingLine(index) {
+  const line = state.project?.lyrics?.[index];
+  const row = document.querySelector(`.lyric-row[data-index="${index}"]`);
+  if (!line || !row) return;
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  audio.currentTime = Math.max(0, Number(line.start || 0) - 2);
+  audio.play().catch(() => {});
+  window.setTimeout(() => row.querySelector('.start')?.focus(), 250);
+}
+
+$('#timingReviewLines').addEventListener('click', event => {
+  const button = event.target.closest('.timing-review-item');
+  if (button) jumpToTimingLine(Number(button.dataset.lineIndex));
+});
 
 function readEditor() {
   return [...document.querySelectorAll('.lyric-row')].map(row => {
@@ -556,6 +608,8 @@ function readEditor() {
 
 $('#lyricsEditor').addEventListener('click', event => {
   if (event.target.classList.contains('delete-line')) event.target.closest('.lyric-row').remove();
+  const flag = event.target.closest('.timing-flag.review, .timing-flag.unreliable');
+  if (flag) jumpToTimingLine(Number(flag.dataset.lineIndex));
 });
 
 $('#addLineButton').addEventListener('click', () => {
