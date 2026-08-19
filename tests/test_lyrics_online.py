@@ -159,6 +159,18 @@ La suite""")
     }]
 
 
+def test_repeated_section_labels_keep_distinct_song_occurrences() -> None:
+    lines, structure = expand_lyrics_structure("""[Refrain]
+Premier refrain
+[Couplet 1]
+Le couplet
+[Refrain]
+Dernier refrain""")
+    assert lines == ["Premier refrain", "Le couplet", "Dernier refrain"]
+    assert [section["index"] for section in structure["sections"]] == [1, 2, 3]
+    assert [section["occurrence"] for section in structure["sections"]] == [1, 1, 2]
+
+
 def test_standalone_bis_repeats_the_current_section() -> None:
     lines, structure = expand_lyrics_structure("""Refrain
 Encore une fois
@@ -213,6 +225,8 @@ def test_expanded_refrain_occurrences_are_sent_to_acoustic_alignment(monkeypatch
     improved = improve_lyrics(project, "[Refrain x2]\nEncore")
     assert [line["text"] for line in captured] == ["Encore", "Encore"]
     assert [line["section_repeat"] for line in captured] == [1, 2]
+    assert [line["section_index"] for line in captured] == [1, 1]
+    assert [line["section_occurrence"] for line in captured] == [1, 1]
     assert improved["lyrics_structure"]["expanded_repetition_count"] == 1
     assert "répétée" in improved["lyrics_match"]["message"]
 

@@ -517,16 +517,21 @@ def expand_lyrics_structure(text: str) -> tuple[list[str], dict[str, Any]]:
     current_lines: list[str] = []
     current_repeat = 1
     explicit_section = False
+    label_occurrences: dict[str, int] = {}
 
     def flush() -> None:
         nonlocal current_lines, current_repeat
         if not current_lines:
             return
         start_index = len(expanded)
+        normalized_label = _normalize(current_label) or "paroles"
+        label_occurrences[normalized_label] = label_occurrences.get(normalized_label, 0) + 1
         for _ in range(current_repeat):
             expanded.extend(current_lines)
         sections.append({
+            "index": len(sections) + 1,
             "label": current_label,
+            "occurrence": label_occurrences[normalized_label],
             "source_lines": len(current_lines),
             "repeat_count": current_repeat,
             "expanded_start": start_index,
@@ -602,6 +607,8 @@ def _annotate_lyrics_structure(lines: list[dict[str, Any]], structure: dict[str,
                     continue
                 lines[line_index].update({
                     "section": str(section.get("label") or "Paroles"),
+                    "section_index": int(section.get("index") or 0),
+                    "section_occurrence": int(section.get("occurrence") or 1),
                     "section_repeat": repeat_index + 1,
                     "section_repeat_count": repeat_count,
                 })

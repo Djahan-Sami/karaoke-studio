@@ -113,23 +113,28 @@ def _candidate_from_endpoint(
     path.reverse()
 
     word_frames: list[list[int]] = [[] for _ in words]
+    word_transition_scores: list[list[float]] = [[] for _ in words]
     transition_scores: list[float] = []
     for path_token, frame, changed in path:
         word_index = token_words[path_token]
         if word_index >= 0 and changed:
             word_frames[word_index].append(frame)
         if changed:
-            transition_scores.append(float(torch.exp(emissions[frame, tokens[path_token]])))
+            transition_score = float(torch.exp(emissions[frame, tokens[path_token]]))
+            transition_scores.append(transition_score)
+            if word_index >= 0:
+                word_transition_scores[word_index].append(transition_score)
     if any(not frames for frames in word_frames):
         return None
 
     typical_frame = float((times[-1] - times[0]) / max(1, len(times) - 1))
     aligned_words = []
-    for word, frames in zip(words, word_frames, strict=True):
+    for word, frames, scores in zip(words, word_frames, word_transition_scores, strict=True):
         aligned_words.append({
             "text": word,
             "start": round(float(times[frames[0]] - typical_frame / 2), 3),
             "end": round(float(times[frames[-1]] + typical_frame / 2), 3),
+            "score": round(mean(scores), 3) if scores else 0.0,
         })
     return {
         "start": aligned_words[0]["start"],
@@ -206,6 +211,67 @@ def line_candidates(
     return sorted(candidates, key=lambda candidate: candidate["start"])
 
 
+def _context_groups(lines: list[dict[str, Any]], size: int = 3) -> list[list[int]]:
+    """Build short, non-overlapping lyric contexts inside each occurrence."""
+    sections: list[list[int]] = []
+    for index, line in enumerate(lines):
+        identity = (line.get("section_index"), line.get("section_repeat"))
+        if not sections:
+            sections.append([index])
+            continue
+        previous = lines[sections[-1][0]]
+        previous_identity = (previous.get("section_index"), previous.get("section_repeat"))
+        if identity == previous_identity:
+            sections[-1].append(index)
+        else:
+            sections.append([index])
+
+    groups: list[list[int]] = []
+    for section in sections:
+        for start in range(0, len(section), size):
+            group = section[start : start + size]
+            if len(group) == 1 and start:
+                group = section[start - 1 : start + 1]
+            if len(group) >= 2 and group not in groups:
+                groups.append(group)
+    return groups
+
+
+def _split_context_candidates(
+    texts: list[str],
+    candidates: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """Turn a strongly matched multi-line phrase into per-line candidates."""
+    word_counts = [len(_display_words(text)) for text in texts]
+    if not word_counts or any(not count for count in word_counts):
+        return [[] for _ in texts]
+    total_words = sum(word_counts)
+    split: list[list[dict[str, Any]]] = [[] for _ in texts]
+    for candidate in candidates:
+        words = candidate.get("words") or []
+        if len(words) != total_words:
+            continue
+        offset = 0
+        block_score = float(candidate.get("score") or 0)
+        for line_index, (text, count) in enumerate(zip(texts, word_counts, strict=True)):
+            line_words = [dict(word) for word in words[offset : offset + count]]
+            offset += count
+            local_score = mean(float(word.get("score") or block_score) for word in line_words)
+            # The local phonemes remain the main proof. Context contributes a
+            # small bonus because neighbouring lines disambiguate choruses.
+            score = min(1.0, local_score * 0.65 + block_score * 0.35 + 0.04)
+            split[line_index].append({
+                "text": text,
+                "start": float(line_words[0]["start"]),
+                "end": float(line_words[-1]["end"]),
+                "score": score,
+                "words": line_words,
+                "context_score": round(block_score, 3),
+                "context_span": len(texts),
+            })
+    return split
+
+
 def select_monotonic_candidates(
     candidates_by_line: list[list[dict[str, Any]]],
     coarse_lines: list[dict[str, Any]] | None = None,
@@ -240,6 +306,122 @@ def select_monotonic_candidates(
                 break
         beam = list(deduplicated.values())
     return max(beam, key=lambda state: state[0])[2] if beam else [None] * len(candidates_by_line)
+
+
+def _candidate_is_safe_for_local_rescue(candidate: dict[str, Any]) -> bool:
+    score = float(candidate.get("score") or 0)
+    if candidate.get("agreement") is not None:
+        return score >= 0.30
+    return (
+        score >= 0.38
+        and float(candidate.get("acoustic_score") or 0) >= 0.34
+        and float(candidate.get("transcription_hint") or 0) >= 0.42
+    )
+
+
+def rescue_candidates_between_anchors(
+    selected: list[dict[str, Any] | None],
+    candidates_by_line: list[list[dict[str, Any]]],
+    lines: list[dict[str, Any]],
+    *,
+    beam_size: int = 180,
+) -> tuple[list[dict[str, Any] | None], list[int]]:
+    """Resolve skipped lines locally without moving the global anchors.
+
+    The first pass finds the song-wide sequence. This second pass resolves a
+    complete gap inside the time window established by its surrounding global
+    anchors. Section occurrences remain separate ordered lines, but adjacent
+    missing sections are solved together so a rescue can never push the next
+    section backwards. It is deliberately conservative: two-view acoustic
+    agreement, or acoustic plus ASR agreement, remains mandatory.
+    """
+    rescued = list(selected)
+    rescued_indexes: list[int] = []
+    index = 0
+    while index < len(rescued):
+        if rescued[index] is not None:
+            index += 1
+            continue
+        run_start = index
+        while index < len(rescued) and rescued[index] is None:
+            index += 1
+        run_end = index
+
+        left_end = -1.0
+        for previous in range(run_start - 1, -1, -1):
+            if rescued[previous] is not None:
+                left_end = float(rescued[previous]["end"])
+                break
+        right_start = float("inf")
+        for following in range(run_end, len(rescued)):
+            if rescued[following] is not None:
+                right_start = float(rescued[following]["start"])
+                break
+
+        beam: list[tuple[int, float, float, list[dict[str, Any] | None]]] = [
+            (0, 0.0, left_end, [])
+        ]
+        for line_index in range(run_start, run_end):
+            expanded: list[tuple[int, float, float, list[dict[str, Any] | None]]] = []
+            coarse_start = float(lines[line_index].get("start") or 0)
+            for match_count, utility, previous_end, choices in beam:
+                expanded.append((match_count, utility, previous_end, choices + [None]))
+                skipped_since_anchor = 0
+                for choice in reversed(choices):
+                    if choice is not None:
+                        break
+                    skipped_since_anchor += 1
+                for candidate in candidates_by_line[line_index]:
+                    start = float(candidate["start"])
+                    end = float(candidate["end"])
+                    reserved_before = skipped_since_anchor * 0.18
+                    if start < previous_end + 0.02 + reserved_before or end > right_start - 0.02:
+                        continue
+                    if not _candidate_is_safe_for_local_rescue(candidate):
+                        continue
+                    proximity_penalty = min(0.16, abs(start - coarse_start) / 90)
+                    agreement_bonus = 0.08 if candidate.get("agreement") is not None else 0.0
+                    candidate_utility = float(candidate.get("score") or 0) + agreement_bonus - proximity_penalty
+                    expanded.append((
+                        match_count + 1,
+                        utility + candidate_utility,
+                        end,
+                        choices + [candidate],
+                    ))
+
+            expanded.sort(key=lambda state: (state[0], state[1]), reverse=True)
+            deduplicated: dict[tuple[int, int], tuple[int, float, float, list[dict[str, Any] | None]]] = {}
+            for state in expanded:
+                key = (round(state[2] * 4), state[0])
+                if key not in deduplicated:
+                    deduplicated[key] = state
+                if len(deduplicated) >= beam_size:
+                    break
+            beam = list(deduplicated.values())
+
+        if not beam:
+            continue
+        viable = []
+        for state in beam:
+            match_count, _, previous_end, choices = state
+            if not match_count:
+                viable.append(state)
+                continue
+            trailing_skips = 0
+            for choice in reversed(choices):
+                if choice is not None:
+                    break
+                trailing_skips += 1
+            if right_start == float("inf") or (
+                right_start - previous_end >= 0.02 + trailing_skips * 0.18
+            ):
+                viable.append(state)
+        best = max(viable, key=lambda state: (state[0], state[1]))
+        for line_index, candidate in zip(range(run_start, run_end), best[3], strict=True):
+            if candidate is not None:
+                rescued[line_index] = candidate
+                rescued_indexes.append(line_index)
+    return rescued, rescued_indexes
 
 
 def _emission_cache_path(audio_path: Path, language: str) -> Path:
@@ -369,27 +551,31 @@ def _place_unresolved_runs(
         while index < len(selected) and selected[index] is None:
             index += 1
         run_end = index
-        left = float(aligned[run_start - 1].get("end") or 0) + 0.03 if run_start else 0.0
+        left = float(aligned[run_start - 1].get("end") or 0) if run_start else 0.0
         if run_end < len(aligned) and selected[run_end] is not None:
             right = float(aligned[run_end].get("start") or left)
         else:
             right = max(
-                float(aligned[item].get("end") or 0)
-                for item in range(run_start, run_end)
+                left + (run_end - run_start) * 0.3,
+                max(
+                    float(aligned[item].get("end") or 0)
+                    for item in range(run_start, run_end)
+                ),
             )
         count = run_end - run_start
-        available = right - left
-        if available < count * 0.3:
+        available = max(0.0, right - left)
+        if available <= 0:
             continue
         weights = [max(1, len(_display_words(str(aligned[item].get("text") or "")))) for item in range(run_start, run_end)]
-        usable = max(count * 0.27, available - 0.03 * count)
-        cursor = left
+        gap = min(0.03, available / max(2, count * 4 + 1))
+        usable = max(0.0, available - gap * (count + 1))
+        cursor = left + gap
         for item, weight in zip(range(run_start, run_end), weights, strict=True):
             duration = usable * weight / sum(weights)
             aligned[item]["start"] = round(cursor, 3)
-            aligned[item]["end"] = round(min(right - 0.03, cursor + duration), 3)
+            aligned[item]["end"] = round(min(right - gap, cursor + duration), 3)
             aligned[item]["words"] = []
-            cursor = float(aligned[item]["end"]) + 0.03
+            cursor = float(aligned[item]["end"]) + gap
 
 
 def _tighten_aligned_word_boundaries(aligned: list[dict[str, Any]]) -> None:
@@ -405,8 +591,7 @@ def _tighten_aligned_word_boundaries(aligned: list[dict[str, Any]]) -> None:
                     (
                         float(following["start"])
                         for following in aligned[index + 1 :]
-                        if following.get("timing_status") != "unreliable"
-                        and float(following.get("start") or 0) > float(word["start"]) + 0.08
+                        if float(following.get("start") or 0) > float(word["start"]) + 0.08
                     ),
                     None,
                 )
@@ -420,7 +605,12 @@ def _tighten_aligned_word_boundaries(aligned: list[dict[str, Any]]) -> None:
             word["end"] = round(
                 max(float(word["start"]) + 0.06, min(natural_end, boundary, cap)), 3
             )
-        line["end"] = round(max(float(words[-1]["end"]), float(line["start"]) + 0.3), 3)
+        line_end = max(float(words[-1]["end"]), float(line["start"]) + 0.3)
+        if index + 1 < len(aligned):
+            next_start = float(aligned[index + 1].get("start") or line_end)
+            if next_start > float(line["start"]):
+                line_end = min(line_end, next_start - 0.01)
+        line["end"] = round(max(float(line["start"]) + 0.08, line_end), 3)
 
 
 def global_force_align_lyrics(
@@ -472,6 +662,28 @@ def global_force_align_lyrics(
                     text, emissions, times, dictionary, blank_id, limit=24
                 )
             audio_candidates.append(candidates_for_text[text])
+
+        context_cache: dict[tuple[str, ...], list[list[dict[str, Any]]]] = {}
+        for group in _context_groups(lines):
+            texts = tuple(str(lines[index].get("text") or "") for index in group)
+            if texts not in context_cache:
+                combined = " ".join(texts)
+                context_cache[texts] = _split_context_candidates(
+                    list(texts),
+                    line_candidates(
+                        combined,
+                        emissions,
+                        times,
+                        dictionary,
+                        blank_id,
+                        limit=16,
+                    ),
+                )
+            for line_index, contextual in zip(group, context_cache[texts], strict=True):
+                audio_candidates[line_index] = sorted(
+                    [*audio_candidates[line_index], *contextual],
+                    key=lambda candidate: float(candidate["start"]),
+                )
         all_candidates.append(audio_candidates)
 
     if not all_candidates:
@@ -485,6 +697,13 @@ def global_force_align_lyrics(
     if transcription:
         add_transcription_hints(candidates_by_line, lines, transcription)
     selected = select_monotonic_candidates(candidates_by_line, lines)
+    selected, rescued_indexes = rescue_candidates_between_anchors(
+        selected,
+        candidates_by_line,
+        lines,
+    )
+    rescued_set = set(rescued_indexes)
+    contextual_indexes: list[int] = []
 
     aligned: list[dict[str, Any]] = []
     skipped: list[int] = []
@@ -498,15 +717,30 @@ def global_force_align_lyrics(
             continue
         word_score = round(float(candidate.get("score") or 0), 3)
         words = [dict(word, score=word_score) for word in candidate["words"]]
+        reliable = candidate.get("agreement") is not None and word_score >= 0.35
+        if reliable:
+            timing_issues: list[str] = []
+        elif candidate.get("agreement") is None:
+            timing_issues = ["Une seule piste audio confirme ce passage"]
+        else:
+            timing_issues = ["Correspondance acoustique faible à confirmer"]
         aligned_line = {
             "text": str(source.get("text") or "").strip(),
             "start": round(float(candidate["start"]), 3),
             "end": round(float(candidate["end"]), 3),
             "words": words,
-            "timing_status": "reliable" if candidate.get("agreement") is not None and word_score >= 0.35 else "review",
-            "timing_issues": [] if candidate.get("agreement") is not None else ["Une seule piste audio confirme ce passage"],
+            "timing_status": "reliable" if reliable else "review",
+            "timing_issues": timing_issues,
         }
-        for key in ("section", "section_repeat", "section_repeat_count"):
+        if candidate.get("context_span"):
+            aligned_line["alignment_pass"] = "contextual-phrases"
+            contextual_indexes.append(index)
+        if index in rescued_set:
+            aligned_line["alignment_pass"] = "anchor-local"
+        for key in (
+            "section", "section_index", "section_occurrence",
+            "section_repeat", "section_repeat_count",
+        ):
             if key in source:
                 aligned_line[key] = source[key]
         aligned.append(aligned_line)
@@ -525,5 +759,12 @@ def global_force_align_lyrics(
         "aligned_lines": len(lines) - len(skipped),
         "total_lines": len(lines),
         "skipped_lines": skipped,
+        "rescued_lines": rescued_indexes,
+        "contextual_lines": contextual_indexes,
+        "alignment_passes": [
+            "global",
+            *(["contextual-phrases"] if contextual_indexes else []),
+            *(["anchor-local"] if rescued_indexes else []),
+        ],
         "acoustic_score": round(mean(scores), 3) if scores else 0.0,
     }
