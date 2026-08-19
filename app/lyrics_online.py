@@ -745,7 +745,15 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
     quality: dict[str, Any] | None = None
     structural_text = LRC_TIMESTAMP.sub("", str(source.get("text") or ""))
     _, lyrics_structure = expand_lyrics_structure(structural_text)
-    transcription = project.get("source_captions") or project.get("lyrics_transcribed") or project.get("lyrics") or []
+    # A cloud timestamp track, when explicitly enabled by the user, is a second
+    # ASR opinion.  The local acoustic alignment remains authoritative.
+    transcription = (
+        project.get("_ai_timed_transcription")
+        or project.get("source_captions")
+        or project.get("lyrics_transcribed")
+        or project.get("lyrics")
+        or []
+    )
     if source["kind"] == "synced":
         matched = parse_lrc(str(source["text"]), duration)
         confidence = float(source.get("catalog_score") or 0)

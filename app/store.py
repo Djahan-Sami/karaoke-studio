@@ -117,6 +117,10 @@ def list_projects() -> list[dict[str, Any]]:
 
 def public_project(project: dict[str, Any]) -> dict[str, Any]:
     result = dict(project)
+    # Full provider transcripts are internal alignment evidence.  Keeping them
+    # out of the browser payload avoids large responses and accidental display.
+    result.pop("_ai_transcript_text", None)
+    result.pop("_ai_timed_transcription", None)
     from .alignment_quality import export_quality
     from .lyrics_online import suggested_lyrics_sources
 

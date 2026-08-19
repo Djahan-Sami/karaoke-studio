@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=16">
+  <link rel="stylesheet" href="/static/style.css?v=17">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -15,6 +15,7 @@
       <span>Karaoké <b>Studio</b></span>
     </a>
     <div class="topbar-actions">
+      <button id="aiSettingsButton" class="exports-button" type="button">Contrôle IA</button>
       <button class="exports-button" type="button" data-open-exports>Ouvrir mes exports</button>
       <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
     </div>
@@ -74,7 +75,7 @@
         </div>
         <button class="primary-button" type="submit"><span>Créer mon karaoké</span><b>→</b></button>
       </form>
-      <p class="privacy-note">⌘ Traitement local — votre musique ne quitte pas cet ordinateur</p>
+      <p id="privacyNote" class="privacy-note">⌘ Traitement local — votre musique ne quitte pas cet ordinateur</p>
       <div class="exports-location">
         <div>
           <strong>Vos exports karaoké</strong>
@@ -185,6 +186,16 @@
             <div><strong id="alignmentProgressTitle">Synchronisation en cours</strong><small id="alignmentProgressTime">00:00 écoulée</small></div>
           </div>
           <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
+          <div id="aiReviewBox" class="ai-review-box">
+            <div class="ai-review-heading">
+              <div>
+                <strong>Contrôle IA indépendant</strong>
+                <small id="aiReviewStatus">Facultatif — compare l’écoute externe avec l’alignement local.</small>
+              </div>
+              <button id="runAiReviewButton" class="mini-button" type="button">Contrôler maintenant</button>
+            </div>
+            <div id="aiReviewDetails" class="ai-review-details hidden"></div>
+          </div>
           <button id="pasteMatchButton" class="remix-callout" aria-controls="pasteMatchBox" aria-expanded="false">
             <span class="remix-callout-icon" aria-hidden="true">↻</span>
             <span><strong>Les paroles trouvées ne sont pas les bonnes ?</strong><small>Collez le texte exact de cette version, puis l’application le synchronisera avec l’audio.</small></span>
@@ -239,7 +250,93 @@
     </section>
   </main>
 
+  <dialog id="aiSettingsDialog" class="settings-dialog">
+    <form id="aiSettingsForm" method="dialog">
+      <div class="settings-heading">
+        <div><span class="eyebrow">Facultatif</span><h2>Contrôle IA</h2></div>
+        <button id="closeAiSettingsButton" class="dialog-close" type="button" aria-label="Fermer">×</button>
+      </div>
+      <p class="settings-intro">Le moteur local reste responsable des timings. Un fournisseur externe peut écouter la voix isolée et servir de deuxième avis.</p>
+      <label class="settings-toggle">
+        <input id="aiEnabledInput" type="checkbox">
+        <span><strong>Activer le contrôle IA</strong><small>La voix isolée sera envoyée au fournisseur choisi uniquement lorsque ce contrôle est actif.</small></span>
+      </label>
+      <label class="settings-toggle">
+        <input id="aiAutomaticInput" type="checkbox" checked>
+        <span><strong>Lancer automatiquement</strong><small>Après la recherche des paroles, y compris dans une file de chansons.</small></span>
+      </label>
+
+      <div class="settings-section">
+        <div class="settings-section-title"><strong>1. Écoute et transcription</strong><small>Ce choix peut réellement analyser l’audio.</small></div>
+        <label>Fournisseur
+          <select id="aiSpeechProviderInput">
+            <option value="openai">OpenAI — écoute et timings (recommandé)</option>
+            <option value="compatible">Autre API compatible OpenAI</option>
+            <option value="local">Local uniquement — aucun envoi</option>
+          </select>
+        </label>
+        <div id="openAiSettingsFields" class="settings-provider-fields">
+          <label>Qualité OpenAI
+            <select id="aiSpeechModelInput">
+              <option value="gpt-4o-mini-transcribe">Économique — modèle mini puis renfort si nécessaire</option>
+              <option value="gpt-4o-transcribe">Renforcée — modèle précis dès le départ</option>
+            </select>
+          </label>
+          <label>Clé API OpenAI <small id="openAiKeyState"></small>
+            <input id="openAiKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+          </label>
+          <button class="mini-button test-ai-provider" type="button" data-provider="openai">Tester OpenAI</button>
+          <small class="settings-warning">La clé API et sa facturation sont distinctes de votre abonnement ChatGPT.</small>
+        </div>
+        <div id="compatibleSettingsFields" class="settings-provider-fields hidden">
+          <label>Adresse de l’API
+            <input id="compatibleBaseUrlInput" type="url" placeholder="https://api.exemple.com/v1">
+          </label>
+          <label>Nom du modèle
+            <input id="compatibleModelInput" type="text" placeholder="Nom exact du modèle de transcription">
+          </label>
+          <label>Clé API <small id="compatibleKeyState"></small>
+            <input id="compatibleKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+          </label>
+          <button class="mini-button test-ai-provider" type="button" data-provider="compatible">Tester cette API</button>
+          <small class="settings-warning">La compatibilité garantit la transcription textuelle, pas nécessairement les timestamps mot à mot.</small>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title"><strong>2. Analyse des divergences</strong><small>Facultatif, après la transcription.</small></div>
+        <label>Moteur d’analyse
+          <select id="aiAnalysisProviderInput">
+            <option value="local">Analyse locale déterministe (recommandée)</option>
+            <option value="anthropic">Claude — analyse textuelle uniquement</option>
+          </select>
+        </label>
+        <div id="anthropicSettingsFields" class="settings-provider-fields hidden">
+          <label>Modèle Claude
+            <input id="aiAnalysisModelInput" type="text" value="claude-haiku-4-5">
+          </label>
+          <label>Clé API Anthropic <small id="anthropicKeyState"></small>
+            <input id="anthropicKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+          </label>
+          <button class="mini-button test-ai-provider" type="button" data-provider="anthropic">Tester Claude</button>
+          <small class="settings-warning">Claude reçoit les transcriptions et les signalements, mais pas le fichier audio.</small>
+        </div>
+      </div>
+
+      <div class="settings-budget">
+        <label>Plafond mensuel estimé
+          <span><input id="aiBudgetInput" type="number" min="0.1" max="1000" step="0.5" value="5"> $</span>
+        </label>
+        <small id="aiUsageStatus">Aucune dépense estimée ce mois-ci.</small>
+      </div>
+      <div class="settings-actions">
+        <button id="cancelAiSettingsButton" class="ghost-button" type="button">Annuler</button>
+        <button id="saveAiSettingsButton" class="secondary-button" type="submit">Enregistrer</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=25" defer></script>
+  <script src="/static/app.js?v=26" defer></script>
 </body>
 </html>

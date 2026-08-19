@@ -1,6 +1,6 @@
 # Karaoke Studio
 
-> Turn a song into an editable karaoke project, entirely on your own computer.
+> Turn a song into an editable karaoke project, locally by default, with an optional external AI second opinion.
 
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local%20web%20app-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -28,7 +28,10 @@ The project was designed as a practical experiment around music source separatio
 - Preview and export smooth word-by-word highlighting in stable pages of up to three phrases; lines never move when they become active.
 - Show fewer phrases automatically when long text needs additional rows, with a two-second preparation cue.
 - Export the MP4, instrumental, isolated vocals, and SRT/ASS subtitles.
-- Run locally without uploading songs to a third-party service.
+- Run locally by default, without uploading songs to a third-party service.
+- Optionally ask OpenAI for an independent vocal transcription and a second timestamp track, with a conservative local-only fallback and a monthly cost cap.
+- Optionally use Claude to classify text discrepancies after transcription. Claude is never presented as an audio listener because its API does not accept the song audio directly.
+- Connect another speech-to-text service through an OpenAI-compatible transcription endpoint.
 
 ## How it works
 
@@ -40,9 +43,11 @@ flowchart LR
     B --> C[Accompaniment]
     B --> D[Isolated vocals]
     D --> E[WhisperX timing hints]
+    D -. Optional second opinion .-> I[OpenAI or compatible transcription]
     A --> F[Global acoustic alignment]
     D --> F
     E --> F
+    I -. Additional evidence .-> F
     L[Trusted online or pasted lyrics] --> F
     C --> G[Karaoke editor]
     F --> G
@@ -143,6 +148,9 @@ Environment variables are optional:
 | `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
 | `KARAOKE_OUTPUTS_DIR` | Export directory | `Exports` |
+| `OPENAI_API_KEY` | Optional OpenAI transcription key; the interface can also store it encrypted with Windows DPAPI | unset |
+| `ANTHROPIC_API_KEY` | Optional Claude text-analysis key; the interface can also store it encrypted with Windows DPAPI | unset |
+| `KARAOKE_COMPATIBLE_API_KEY` | Optional key for a custom OpenAI-compatible transcription endpoint | unset |
 
 ## Tests
 
@@ -157,7 +165,9 @@ The GitHub Actions workflow runs the lightweight test suite on every push and pu
 
 ## Privacy and copyright
 
-Karaoke Studio processes files locally. The repository ignores imported songs, separated stems, model caches, lyrics projects, and rendered videos.
+Karaoke Studio processes files locally by default. The repository ignores imported songs, separated stems, model caches, lyrics projects, rendered videos, and local settings.
+
+If the optional external control is enabled, the isolated vocal track is compressed and sent to the configured transcription provider. The temporary compressed file is deleted after the request. Claude receives only the text comparison and never the audio. API keys entered in the interface are encrypted for the current Windows user and are not stored in project files or committed to Git.
 
 You are responsible for having the rights required to process, publish, or distribute any music and lyrics used with the application. No copyrighted song is included in this repository.
 
@@ -169,6 +179,8 @@ The optional Genius and Paroles.net fallbacks read public lyric pages selected f
 - Sung-word recognition is less reliable than ordinary speech recognition.
 - The experimental Genius and Paroles.net extractors depend on third-party HTML and are not licensed lyrics APIs.
 - CPU processing can take several minutes per song.
+- External AI control requires the user's own provider API key and is billed by that provider.
+- Claude can review transcription differences but cannot independently validate audio timing.
 - The local job runner is intended for one user and is not yet a production queue.
 
 ## Roadmap

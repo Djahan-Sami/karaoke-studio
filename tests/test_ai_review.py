@@ -1,0 +1,82 @@
+from app.ai_review import (
+    _quality_is_strictly_better,
+    audit_transcript,
+    timed_transcription_to_lines,
+)
+
+
+def test_audit_transcript_matches_accents_and_flags_missing_lines():
+    lines = [
+        {"text": "J’adore ton look et tes yeux"},
+        {"text": "Cette ligne n'est jamais chantée"},
+    ]
+
+    report = audit_transcript(lines, "J'adore ton look et tes yeux qui jettent des lasers")
+
+    assert report["confirmed_lines"] == 1
+    assert report["missing_lines"] == 1
+    assert report["issues"][0]["line_number"] == 2
+
+
+def test_short_line_requires_an_exact_match():
+    report = audit_transcript([{"text": "Oh Gaëlle"}], "Oh belle, si tu savais")
+
+    assert report["confirmed_lines"] == 0
+    assert report["issues"][0]["status"] != "confirmed"
+
+
+def test_timed_transcription_assigns_words_to_segments():
+    response = {
+        "segments": [
+            {"text": "Bonjour le monde", "start": 1.0, "end": 2.6},
+            {"text": "Encore une fois", "start": 3.0, "end": 4.3},
+        ],
+        "words": [
+            {"word": "Bonjour", "start": 1.0, "end": 1.5},
+            {"word": "le", "start": 1.6, "end": 1.8},
+            {"word": "monde", "start": 1.9, "end": 2.5},
+            {"word": "Encore", "start": 3.0, "end": 3.5},
+            {"word": "une", "start": 3.6, "end": 3.8},
+            {"word": "fois", "start": 3.9, "end": 4.2},
+        ],
+    }
+
+    lines = timed_transcription_to_lines(response)
+
+    assert len(lines) == 2
+    assert [word["text"] for word in lines[0]["words"]] == ["Bonjour", "le", "monde"]
+    assert lines[1]["start"] == 3.0
+
+
+def test_timed_transcription_keeps_words_without_segments():
+    lines = timed_transcription_to_lines({
+        "words": [
+            {"word": "Salut", "start": 0.4, "end": 0.8},
+            {"word": "toi", "start": 0.9, "end": 1.2},
+        ]
+    })
+
+    assert lines == [{
+        "text": "Salut toi",
+        "start": 0.4,
+        "end": 1.2,
+        "words": [
+            {"text": "Salut", "start": 0.4, "end": 0.8, "score": 0.72},
+            {"text": "toi", "start": 0.9, "end": 1.2, "score": 0.72},
+        ],
+    }]
+
+
+def test_ai_timing_review_never_increases_total_uncertainty():
+    existing = {"unreliable_count": 4, "review_count": 0}
+
+    assert _quality_is_strictly_better(
+        {"unreliable_count": 2, "review_count": 1}, existing
+    )
+    assert _quality_is_strictly_better(
+        {"unreliable_count": 0, "review_count": 4}, existing
+    )
+    assert not _quality_is_strictly_better(
+        {"unreliable_count": 0, "review_count": 5}, existing
+    )
+    assert not _quality_is_strictly_better(existing, existing)

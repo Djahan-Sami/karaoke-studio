@@ -7,6 +7,7 @@ const state = {
   batchPolling: null,
   selectedVariant: 'clean',
   sourceMode: 'file',
+  aiSettings: null,
 };
 
 const welcomeView = $('#welcomeView');
@@ -121,6 +122,122 @@ async function api(url, options = {}) {
   }
   return response.json();
 }
+
+function renderAiPrivacy() {
+  const settings = state.aiSettings;
+  const externalAudio = settings?.enabled && settings.speech_provider !== 'local';
+  $('#privacyNote').textContent = externalAudio
+    ? '⌘ Traitement local, sauf le contrôle IA : la voix isolée est envoyée au fournisseur choisi'
+    : '⌘ Traitement local — votre musique ne quitte pas cet ordinateur';
+}
+
+function toggleAiProviderFields() {
+  const speech = $('#aiSpeechProviderInput').value;
+  const analysis = $('#aiAnalysisProviderInput').value;
+  $('#openAiSettingsFields').classList.toggle('hidden', speech !== 'openai');
+  $('#compatibleSettingsFields').classList.toggle('hidden', speech !== 'compatible');
+  $('#anthropicSettingsFields').classList.toggle('hidden', analysis !== 'anthropic');
+}
+
+function fillAiSettingsForm(settings) {
+  $('#aiEnabledInput').checked = Boolean(settings.enabled);
+  $('#aiAutomaticInput').checked = Boolean(settings.automatic);
+  $('#aiSpeechProviderInput').value = settings.speech_provider || 'openai';
+  $('#aiSpeechModelInput').value = settings.speech_model || 'gpt-4o-mini-transcribe';
+  $('#aiAnalysisProviderInput').value = settings.analysis_provider || 'local';
+  $('#aiAnalysisModelInput').value = settings.analysis_model || 'claude-haiku-4-5';
+  $('#compatibleBaseUrlInput').value = settings.compatible_base_url || '';
+  $('#compatibleModelInput').value = settings.compatible_model || '';
+  $('#aiBudgetInput').value = Number(settings.monthly_budget_usd || 5);
+  $('#openAiKeyState').textContent = settings.keys?.openai ? '· clé enregistrée' : '· aucune clé';
+  $('#anthropicKeyState').textContent = settings.keys?.anthropic ? '· clé enregistrée' : '· aucune clé';
+  $('#compatibleKeyState').textContent = settings.keys?.compatible ? '· clé enregistrée' : '· aucune clé';
+  $('#openAiKeyInput').value = '';
+  $('#anthropicKeyInput').value = '';
+  $('#compatibleKeyInput').value = '';
+  const used = Number(settings.usage?.estimated_cost_usd || 0);
+  $('#aiUsageStatus').textContent = `${used.toFixed(3)} $ estimé ce mois-ci sur ${Number(settings.monthly_budget_usd || 5).toFixed(2)} $.`;
+  toggleAiProviderFields();
+}
+
+async function loadAiSettings() {
+  try {
+    state.aiSettings = await api('/api/ai/settings');
+    renderAiPrivacy();
+    if (state.project) renderAiReview(state.project);
+    return state.aiSettings;
+  } catch (_) {
+    state.aiSettings = null;
+    renderAiPrivacy();
+    return null;
+  }
+}
+
+function readAiSettingsForm() {
+  return {
+    enabled: $('#aiEnabledInput').checked,
+    automatic: $('#aiAutomaticInput').checked,
+    speech_provider: $('#aiSpeechProviderInput').value,
+    speech_model: $('#aiSpeechModelInput').value,
+    analysis_provider: $('#aiAnalysisProviderInput').value,
+    analysis_model: $('#aiAnalysisModelInput').value.trim() || 'claude-haiku-4-5',
+    compatible_base_url: $('#compatibleBaseUrlInput').value.trim(),
+    compatible_model: $('#compatibleModelInput').value.trim(),
+    monthly_budget_usd: Number($('#aiBudgetInput').value || 5),
+    openai_api_key: $('#openAiKeyInput').value.trim(),
+    anthropic_api_key: $('#anthropicKeyInput').value.trim(),
+    compatible_api_key: $('#compatibleKeyInput').value.trim(),
+  };
+}
+
+async function saveAiSettings(closeDialog = true) {
+  state.aiSettings = await api('/api/ai/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(readAiSettingsForm()),
+  });
+  fillAiSettingsForm(state.aiSettings);
+  renderAiPrivacy();
+  if (state.project) renderAiReview(state.project);
+  if (closeDialog) $('#aiSettingsDialog').close();
+  return state.aiSettings;
+}
+
+$('#aiSettingsButton').addEventListener('click', async () => {
+  const settings = await loadAiSettings();
+  if (!settings) return toast('Les réglages IA sont momentanément indisponibles.');
+  fillAiSettingsForm(settings);
+  $('#aiSettingsDialog').showModal();
+});
+$('#closeAiSettingsButton').addEventListener('click', () => $('#aiSettingsDialog').close());
+$('#cancelAiSettingsButton').addEventListener('click', () => $('#aiSettingsDialog').close());
+$('#aiSpeechProviderInput').addEventListener('change', toggleAiProviderFields);
+$('#aiAnalysisProviderInput').addEventListener('change', toggleAiProviderFields);
+$('#aiSettingsForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = $('#saveAiSettingsButton');
+  button.disabled = true;
+  try {
+    await saveAiSettings(true);
+    toast('Réglages du contrôle IA enregistrés.');
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+});
+document.querySelectorAll('.test-ai-provider').forEach(button => button.addEventListener('click', async () => {
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = 'Test…';
+  try {
+    await saveAiSettings(false);
+    const result = await api('/api/ai/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: button.dataset.provider }),
+    });
+    toast(`${result.provider} répond correctement.`);
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; button.textContent = label; }
+}));
 
 async function checkEngine() {
   try {
@@ -407,7 +524,9 @@ async function loadProject() {
     state.project = await api(`/api/projects/${state.project.id}`);
     renderProject();
     const fidelityDone = !state.project.fidelity_status || ['ready', 'error'].includes(state.project.fidelity_status);
-    if ((state.project.status === 'ready' || state.project.status === 'error') && fidelityDone) clearInterval(state.polling);
+    const aiDone = !['queued', 'processing'].includes(state.project.ai_review?.status)
+      && state.project.pending_action !== 'ai_review';
+    if ((state.project.status === 'ready' || state.project.status === 'error') && fidelityDone && aiDone) clearInterval(state.polling);
   } catch (error) { toast(error.message); }
 }
 
@@ -436,6 +555,7 @@ function renderProject() {
     $('#renderButton').title = exportQuality.ready ? '' : exportQuality.blockers.join(' ');
     bindMedia(project);
     renderEditor();
+    renderAiReview(project);
     updateKaraoke();
     renderFidelity(project);
   }
@@ -448,6 +568,75 @@ function renderProject() {
   if (project.output_url) videoResult.href = project.output_url;
   else videoResult.removeAttribute('href');
 }
+
+function renderAiReview(project) {
+  const review = project.ai_review || {};
+  const settings = state.aiSettings;
+  const enabled = Boolean(settings?.enabled);
+  const running = ['queued', 'processing'].includes(review.status) || project.pending_action === 'ai_review';
+  const button = $('#runAiReviewButton');
+  button.disabled = running;
+  button.textContent = running ? 'Contrôle en cours…' : enabled ? (review.status ? 'Relancer le contrôle' : 'Contrôler maintenant') : 'Configurer';
+
+  const status = $('#aiReviewStatus');
+  const details = $('#aiReviewDetails');
+  if (running) {
+    status.textContent = review.message || 'Comparaison des pistes en cours…';
+    details.classList.add('hidden');
+    return;
+  }
+  if (review.status === 'error') {
+    status.textContent = `Contrôle interrompu : ${review.message || 'erreur inconnue'}`;
+    details.classList.add('hidden');
+    return;
+  }
+  if (review.status === 'stale') {
+    status.textContent = review.message || 'Les paroles ont changé depuis le dernier contrôle.';
+  } else if (review.status === 'confirmed') {
+    status.textContent = review.message || 'Le contrôle externe concorde avec l’alignement local.';
+  } else if (review.status === 'attention') {
+    status.textContent = review.message || 'Certains passages méritent encore une écoute.';
+  } else {
+    status.textContent = enabled
+      ? 'Prêt — le contrôle compare une seconde écoute avec les repères locaux.'
+      : 'Facultatif — configurez un fournisseur pour obtenir un deuxième avis.';
+  }
+
+  const report = review.report;
+  if (!report || !['confirmed', 'attention', 'stale'].includes(review.status)) {
+    details.classList.add('hidden');
+    return;
+  }
+  const cost = Number(review.usage?.estimated_cost_usd || 0);
+  const realignment = review.realignment?.applied ? 'Améliorés' : review.realignment?.attempted ? 'Conservés' : 'Non modifiés';
+  const external = review.independent_audio ? review.acoustic_provider : 'Aucune écoute externe';
+  const summary = review.analysis?.summary || '';
+  details.classList.remove('hidden');
+  details.innerHTML = `
+    <span><b>${report.confirmed_lines}/${report.line_count}</b><small>lignes reconnues</small></span>
+    <span><b>${realignment}</b><small>timings</small></span>
+    <span><b>${cost ? `${cost.toFixed(3)} $` : '0 $'}</b><small>coût estimé</small></span>
+    <div class="ai-review-summary">${escapeHtml(external)}. ${escapeHtml(summary)}</div>`;
+}
+
+$('#runAiReviewButton').addEventListener('click', async () => {
+  if (!state.aiSettings?.enabled) {
+    $('#aiSettingsButton').click();
+    return;
+  }
+  const button = $('#runAiReviewButton');
+  button.disabled = true;
+  try {
+    await api(`/api/projects/${state.project.id}/ai-review`, { method: 'POST' });
+    state.project.ai_review = { status: 'queued', message: 'Contrôle IA ajouté à la file' };
+    renderAiReview(state.project);
+    startPolling();
+    toast('Contrôle IA lancé. Vous pouvez suivre son avancement ici.');
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message);
+  }
+});
 
 function bindMedia(project) {
   const selectedSource = state.selectedVariant === 'fidelity'
@@ -956,7 +1145,9 @@ async function restoreProjectFromUrl() {
     projectView.classList.remove('hidden');
     renderProject();
     const fidelityDone = !state.project.fidelity_status || ['ready', 'error'].includes(state.project.fidelity_status);
-    if (state.project.status !== 'ready' || !fidelityDone) startPolling();
+    const aiDone = !['queued', 'processing'].includes(state.project.ai_review?.status)
+      && state.project.pending_action !== 'ai_review';
+    if (state.project.status !== 'ready' || !fidelityDone || !aiDone) startPolling();
   } catch (error) {
     history.replaceState({}, '', '/');
     toast(error.message);
@@ -964,6 +1155,7 @@ async function restoreProjectFromUrl() {
 }
 
 checkEngine();
+loadAiSettings();
 loadOutputFolder();
 loadActiveBatches();
 loadRecentProjects();

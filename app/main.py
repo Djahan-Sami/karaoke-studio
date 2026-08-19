@@ -80,9 +80,36 @@ class LyricsMatchPayload(BaseModel):
     text: str = ""
 
 
+class AiSettingsPayload(BaseModel):
+    enabled: bool = False
+    automatic: bool = True
+    speech_provider: str = "openai"
+    speech_model: str = "gpt-4o-mini-transcribe"
+    analysis_provider: str = "local"
+    analysis_model: str = "claude-haiku-4-5"
+    compatible_base_url: str = ""
+    compatible_model: str = ""
+    monthly_budget_usd: float = 5.0
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    compatible_api_key: str = ""
+    clear_openai_key: bool = False
+    clear_anthropic_key: bool = False
+    clear_compatible_key: bool = False
+
+
+class AiProviderTestPayload(BaseModel):
+    provider: str
+
+
 @app.get("/")
 def index() -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html")
+    # Project URLs all serve this same shell.  Do not let a browser keep an old
+    # copy for a previously visited ?project=… URL after the desktop app updates.
+    return FileResponse(
+        ROOT / "static" / "index.html",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/health")
@@ -111,6 +138,50 @@ def open_output_folder() -> dict:
         raise HTTPException(501, "L’ouverture automatique du dossier est disponible sous Windows.")
     os.startfile(OUTPUTS_DIR)  # type: ignore[attr-defined]
     return {"opened": True, "path": str(OUTPUTS_DIR)}
+
+
+@app.get("/api/ai/settings")
+def get_ai_settings() -> dict:
+    from .ai_settings import public_settings
+
+    return public_settings()
+
+
+@app.put("/api/ai/settings")
+def update_ai_settings(payload: AiSettingsPayload) -> dict:
+    from .ai_settings import public_settings, save_settings, set_secret
+
+    try:
+        save_settings(payload.model_dump(exclude={
+            "openai_api_key",
+            "anthropic_api_key",
+            "compatible_api_key",
+            "clear_openai_key",
+            "clear_anthropic_key",
+            "clear_compatible_key",
+        }))
+        for provider, value, clear in (
+            ("openai", payload.openai_api_key, payload.clear_openai_key),
+            ("anthropic", payload.anthropic_api_key, payload.clear_anthropic_key),
+            ("compatible", payload.compatible_api_key, payload.clear_compatible_key),
+        ):
+            if clear:
+                set_secret(provider, "")
+            elif value.strip():
+                set_secret(provider, value)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise HTTPException(422, str(exc)) from None
+    return public_settings()
+
+
+@app.post("/api/ai/test")
+def test_ai_provider(payload: AiProviderTestPayload) -> dict:
+    from .ai_review import AiReviewError, test_provider_connection
+
+    try:
+        return test_provider_connection(payload.provider)
+    except AiReviewError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @app.post("/api/projects", status_code=201)
@@ -515,13 +586,42 @@ def update_lyrics(project_id: str, payload: LyricsPayload) -> dict:
             "previous_provider": previous_provider,
             "message": "Corrections enregistrées. Les timings doivent être vérifiés avant l’export.",
         }
+        if project.get("ai_review"):
+            project["ai_review"] = {
+                **project["ai_review"],
+                "status": "stale",
+                "message": "Les paroles ont changé depuis le dernier contrôle IA.",
+            }
     write_project(project)
     project = refresh_subtitles(project_id)
     return public_project(project)
 
 
+def _queue_automatic_ai_review(project_id: str, background_tasks: BackgroundTasks) -> dict:
+    from .ai_review import automatic_review_available, run_ai_review
+
+    project = read_project(project_id)
+    if not automatic_review_available():
+        if project.get("ai_review"):
+            project["ai_review"] = {
+                **project["ai_review"],
+                "status": "stale",
+                "message": "Les paroles ont changé. Relancez le contrôle IA si vous le souhaitez.",
+            }
+            write_project(project)
+        return project
+    project["ai_review"] = {
+        "status": "queued",
+        "message": "Contrôle IA ajouté à la file",
+    }
+    write_project(project)
+    prepare_job(project_id, "ai_review")
+    background_tasks.add_task(run_project_job, project_id, "ai_review", run_ai_review, project_id)
+    return read_project(project_id)
+
+
 @app.post("/api/projects/{project_id}/lyrics/online")
-def match_online_lyrics(project_id: str) -> dict:
+def match_online_lyrics(project_id: str, background_tasks: BackgroundTasks) -> dict:
     try:
         project = read_project(project_id)
     except FileNotFoundError:
@@ -533,11 +633,14 @@ def match_online_lyrics(project_id: str) -> dict:
     write_project(project)
     if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
+        project = _queue_automatic_ai_review(project_id, background_tasks)
     return public_project(project)
 
 
 @app.post("/api/projects/{project_id}/lyrics/match")
-def match_supplied_lyrics(project_id: str, payload: LyricsMatchPayload) -> dict:
+def match_supplied_lyrics(
+    project_id: str, payload: LyricsMatchPayload, background_tasks: BackgroundTasks
+) -> dict:
     if not payload.text.strip():
         raise HTTPException(422, "Collez les paroles à rapprocher.")
     try:
@@ -551,7 +654,30 @@ def match_supplied_lyrics(project_id: str, payload: LyricsMatchPayload) -> dict:
     write_project(project)
     if project.get("lyrics_match", {}).get("applied") or project.get("lyrics_match", {}).get("status") == "matched":
         project = refresh_subtitles(project_id)
+        project = _queue_automatic_ai_review(project_id, background_tasks)
     return public_project(project)
+
+
+@app.post("/api/projects/{project_id}/ai-review", status_code=202)
+def start_ai_review(project_id: str, background_tasks: BackgroundTasks) -> dict:
+    from .ai_review import run_ai_review
+    from .ai_settings import load_settings
+
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    if not load_settings()["enabled"]:
+        raise HTTPException(409, "Activez d’abord le contrôle IA dans les réglages.")
+    if project.get("pending_action"):
+        raise HTTPException(409, "Attendez la fin du traitement en cours avant de lancer ce contrôle.")
+    if not project.get("files", {}).get("vocals"):
+        raise HTTPException(409, "La voix isolée n’est pas encore disponible.")
+    project["ai_review"] = {"status": "queued", "message": "Contrôle IA ajouté à la file"}
+    write_project(project)
+    prepare_job(project_id, "ai_review")
+    background_tasks.add_task(run_project_job, project_id, "ai_review", run_ai_review, project_id)
+    return {"accepted": True, "project_id": project_id}
 
 
 @app.post("/api/projects/{project_id}/render", status_code=202)

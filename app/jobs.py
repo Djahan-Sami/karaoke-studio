@@ -70,6 +70,7 @@ def _start_resumed_job(
 
 def resume_persisted_projects() -> None:
     """Resume safe standalone work that was persisted before an app shutdown."""
+    from .ai_review import run_ai_review
     from .pipeline import generate_fidelity, process_project, render_project
     from .url_import import import_youtube_source
 
@@ -79,9 +80,9 @@ def resume_persisted_projects() -> None:
             project = read_project(project_id)
         except (FileNotFoundError, OSError, ValueError):
             continue
-        if project.get("batch_id"):
-            continue
         action = str(project.get("pending_action") or "")
+        if project.get("batch_id") and action != "ai_review":
+            continue
         files = project.get("files") or {}
         folder = project_dir(project_id)
         if not action:
@@ -106,6 +107,8 @@ def resume_persisted_projects() -> None:
                 project_id,
                 str(project.get("pending_variant") or "clean"),
             )
+        elif action == "ai_review" and files.get("vocals"):
+            _start_resumed_job(project_id, action, run_ai_review, project_id)
         elif action == "fidelity" and files.get("source"):
             _start_resumed_job(project_id, action, generate_fidelity, project_id)
         elif action in {"import", "process"}:

@@ -239,6 +239,18 @@ def process_project(project_id: str) -> None:
             }
         write_project(project)
 
+        from .ai_review import automatic_review_available, run_ai_review
+
+        if automatic_review_available():
+            _update(
+                project,
+                stage="transcription",
+                progress=82,
+                message="Contrôle IA indépendant des paroles et des timings",
+            )
+            run_ai_review(project_id)
+            project = read_project(project_id)
+
         _update(project, stage="subtitles", progress=86, message="Génération des sous-titres")
         srt, ass = write_subtitles(folder, project.get("lyrics", []))
         project["files"].update({"srt": srt.name, "ass": ass.name})
