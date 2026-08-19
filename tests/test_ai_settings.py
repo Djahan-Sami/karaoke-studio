@@ -14,20 +14,34 @@ def _redirect_files(monkeypatch, tmp_path):
         monkeypatch.delenv(variable, raising=False)
 
 
-def test_compatible_provider_requires_a_secure_or_local_url():
-    with pytest.raises(ValueError):
-        ai_settings.validate_settings({
-            "speech_provider": "compatible",
-            "compatible_base_url": "http://example.com/v1",
-            "compatible_model": "speech-model",
-        })
-
-    result = ai_settings.validate_settings({
+def test_legacy_inferior_providers_and_keys_are_removed(monkeypatch, tmp_path):
+    _redirect_files(monkeypatch, tmp_path)
+    ai_settings._atomic_write(ai_settings.SETTINGS_FILE, {
+        "enabled": True,
+        "automatic": True,
+        "analysis_provider": "anthropic",
+        "analysis_model": "claude-haiku-4-5",
         "speech_provider": "compatible",
-        "compatible_base_url": "http://127.0.0.1:9000/v1",
-        "compatible_model": "speech-model",
+        "compatible_base_url": "https://example.com/v1",
     })
-    assert result["compatible_base_url"] == "http://127.0.0.1:9000/v1"
+    ai_settings._atomic_write(ai_settings.SECRETS_FILE, {
+        "anthropic": "old-encrypted-value",
+        "compatible": "old-encrypted-value",
+    })
+
+    settings = ai_settings.load_settings()
+
+    assert settings == {
+        "enabled": True,
+        "automatic": True,
+        "monthly_budget_usd": 5.0,
+    }
+    raw_settings = ai_settings.SETTINGS_FILE.read_text(encoding="utf-8")
+    raw_secrets = ai_settings.SECRETS_FILE.read_text(encoding="utf-8")
+    assert "anthropic" not in raw_settings
+    assert "compatible" not in raw_settings
+    assert "anthropic" not in raw_secrets
+    assert "compatible" not in raw_secrets
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Le coffre DPAPI est spécifique à Windows")

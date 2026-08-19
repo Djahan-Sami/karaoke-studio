@@ -13,30 +13,22 @@ def _redirect_settings(monkeypatch, tmp_path):
         monkeypatch.delenv(variable, raising=False)
 
 
-def test_ai_settings_api_never_needs_a_key_for_local_mode(monkeypatch, tmp_path):
+def test_ai_settings_api_exposes_only_the_openai_quality_pipeline(monkeypatch, tmp_path):
     _redirect_settings(monkeypatch, tmp_path)
     client = TestClient(app)
 
     response = client.put("/api/ai/settings", json={
         "enabled": True,
         "automatic": True,
-        "speech_provider": "local",
-        "speech_model": "gpt-4o-mini-transcribe",
-        "analysis_provider": "local",
-        "analysis_model": "claude-haiku-4-5",
-        "compatible_base_url": "",
-        "compatible_model": "",
         "monthly_budget_usd": 3,
     })
 
     assert response.status_code == 200
     assert response.json()["enabled"] is True
-    assert response.json()["speech_provider"] == "local"
-    assert response.json()["keys"] == {
-        "openai": False,
-        "anthropic": False,
-        "compatible": False,
-    }
+    assert response.json()["provider"] == "openai"
+    assert response.json()["speech_model"] == "gpt-transcribe"
+    assert response.json()["timestamp_model"] == "whisper-1"
+    assert response.json()["keys"] == {"openai": False}
 
 
 def test_app_shell_is_never_served_from_an_old_project_cache():

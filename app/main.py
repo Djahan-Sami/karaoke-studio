@@ -83,19 +83,9 @@ class LyricsMatchPayload(BaseModel):
 class AiSettingsPayload(BaseModel):
     enabled: bool = False
     automatic: bool = True
-    speech_provider: str = "openai"
-    speech_model: str = "gpt-4o-mini-transcribe"
-    analysis_provider: str = "local"
-    analysis_model: str = "claude-haiku-4-5"
-    compatible_base_url: str = ""
-    compatible_model: str = ""
     monthly_budget_usd: float = 5.0
     openai_api_key: str = ""
-    anthropic_api_key: str = ""
-    compatible_api_key: str = ""
     clear_openai_key: bool = False
-    clear_anthropic_key: bool = False
-    clear_compatible_key: bool = False
 
 
 class AiProviderTestPayload(BaseModel):
@@ -154,21 +144,12 @@ def update_ai_settings(payload: AiSettingsPayload) -> dict:
     try:
         save_settings(payload.model_dump(exclude={
             "openai_api_key",
-            "anthropic_api_key",
-            "compatible_api_key",
             "clear_openai_key",
-            "clear_anthropic_key",
-            "clear_compatible_key",
         }))
-        for provider, value, clear in (
-            ("openai", payload.openai_api_key, payload.clear_openai_key),
-            ("anthropic", payload.anthropic_api_key, payload.clear_anthropic_key),
-            ("compatible", payload.compatible_api_key, payload.clear_compatible_key),
-        ):
-            if clear:
-                set_secret(provider, "")
-            elif value.strip():
-                set_secret(provider, value)
+        if payload.clear_openai_key:
+            set_secret("openai", "")
+        elif payload.openai_api_key.strip():
+            set_secret("openai", payload.openai_api_key)
     except (ValueError, RuntimeError, OSError) as exc:
         raise HTTPException(422, str(exc)) from None
     return public_settings()

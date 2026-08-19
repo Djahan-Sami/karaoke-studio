@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .ai_settings import (
+    OPENAI_TRANSCRIPTION_MODEL,
     ensure_budget,
     get_secret,
     load_settings,
@@ -25,10 +26,8 @@ from .timing import tighten_final_word_timings
 
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
-ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 TRANSCRIPTION_COST_PER_MINUTE = {
-    "gpt-4o-mini-transcribe": 0.003,
-    "gpt-4o-transcribe": 0.006,
+    "gpt-transcribe": 0.0045,
     "whisper-1": 0.006,
 }
 
@@ -178,45 +177,65 @@ def _http_json(
         except json.JSONDecodeError:
             pass
         if exc.code == 401:
-            raise AiReviewError("La clé API a été refusée par le fournisseur.") from None
+            raise AiReviewError("La clé API a été refusée par OpenAI.") from None
         if exc.code == 429:
-            raise AiReviewError("Le fournisseur IA a atteint sa limite temporaire ou son crédit disponible.") from None
-        raise AiReviewError(f"Le fournisseur IA a répondu avec l’erreur {exc.code} : {detail[:300]}") from None
+            raise AiReviewError("OpenAI a atteint sa limite temporaire ou son crédit disponible.") from None
+        raise AiReviewError(f"OpenAI a répondu avec l’erreur {exc.code} : {detail[:300]}") from None
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise AiReviewError(f"Le fournisseur IA est momentanément inaccessible ({type(exc).__name__}).") from None
+        raise AiReviewError(f"OpenAI est momentanément inaccessible ({type(exc).__name__}).") from None
     try:
         result = json.loads(payload)
     except json.JSONDecodeError:
-        raise AiReviewError("Le fournisseur IA a renvoyé une réponse illisible.") from None
+        raise AiReviewError("OpenAI a renvoyé une réponse illisible.") from None
     if not isinstance(result, dict):
-        raise AiReviewError("Le fournisseur IA a renvoyé un format inattendu.")
+        raise AiReviewError("OpenAI a renvoyé un format inattendu.")
     return result
 
 
-def _transcription_endpoint(settings: dict[str, Any]) -> tuple[str, str, str]:
-    provider = settings["speech_provider"]
-    if provider == "openai":
-        return OPENAI_BASE_URL, settings["speech_model"], get_secret("openai")
-    if provider == "compatible":
-        base = settings["compatible_base_url"]
-        if not base.endswith("/v1"):
-            base += "/v1"
-        return base, settings["compatible_model"], get_secret("compatible")
-    raise AiReviewError("Le contrôle acoustique externe est désactivé.")
+def _transcription_context(project: dict[str, Any]) -> str:
+    """Give ASR spelling hints without leaking the expected lyric sequence."""
+    title = str(project.get("title") or "").strip()
+    artist = str(project.get("artist") or "").strip()
+    vocabulary: list[str] = []
+    seen: set[str] = set()
+    for line in project.get("lyrics") or []:
+        for word in re.findall(r"[^\W_][^\W_’'-]*", str(line.get("text") or ""), re.UNICODE):
+            normalized = unicodedata.normalize("NFKD", word.casefold())
+            normalized = "".join(char for char in normalized if not unicodedata.combining(char))
+            if len(normalized) < 7 or normalized in seen:
+                continue
+            seen.add(normalized)
+            vocabulary.append(word)
+    context = (
+        "Transcris exactement ce qui est chanté, sans compléter les passages absents. "
+        f"Titre : {title or 'inconnu'}. Artiste : {artist or 'inconnu'}. "
+        "Vocabulaire possible : " + ", ".join(vocabulary[:80])
+    )
+    # whisper-1 accepts a short prompt.  Staying under roughly 200 tokens also
+    # keeps the same context safe for GPT Transcribe.
+    return context[:850]
 
 
 def _transcribe(
     audio_path: Path,
     *,
-    base_url: str,
     api_key: str,
     model: str,
     language: str,
+    context: str,
     timed: bool = False,
 ) -> dict[str, Any]:
     if not api_key:
-        raise AiReviewError("Ajoutez d’abord la clé API du fournisseur dans les réglages IA.")
-    fields = [("model", model), ("language", language or "fr")]
+        raise AiReviewError("Ajoutez d’abord la clé API OpenAI dans les réglages.")
+    fields = [("model", model)]
+    language_hint = "" if language in {"", "auto"} else language
+    if language_hint:
+        if model == "gpt-transcribe":
+            fields.append(("languages[]", language_hint))
+        else:
+            fields.append(("language", language_hint))
+    if context:
+        fields.append(("prompt", context))
     if timed:
         fields.extend([
             ("response_format", "verbose_json"),
@@ -225,11 +244,9 @@ def _transcribe(
         ])
     else:
         fields.append(("response_format", "json"))
-        if base_url == OPENAI_BASE_URL and model.startswith("gpt-4o"):
-            fields.append(("include[]", "logprobs"))
     body, content_type = _multipart(fields, audio_path)
     return _http_json(
-        f"{base_url}/audio/transcriptions",
+        f"{OPENAI_BASE_URL}/audio/transcriptions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type},
         body=body,
     )
@@ -250,70 +267,49 @@ def _estimated_cost(model: str, duration_seconds: float) -> float:
     return TRANSCRIPTION_COST_PER_MINUTE.get(model, 0.0) * max(0.0, duration_seconds) / 60
 
 
-def _perform_openai_cascade(
+def _perform_openai_review(
     audio_path: Path,
     project: dict[str, Any],
-    settings: dict[str, Any],
 ) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
-    base_url, model, api_key = _transcription_endpoint(settings)
+    model = OPENAI_TRANSCRIPTION_MODEL
+    api_key = get_secret("openai")
+    if not api_key:
+        raise AiReviewError("Ajoutez d’abord une clé API OpenAI dans les réglages.")
     language = str(project.get("language") or "fr")
     duration = float((project.get("audio") or {}).get("duration") or 0)
-    projected = _estimated_cost(model, duration)
-    if settings["speech_provider"] == "openai":
-        projected += _estimated_cost("whisper-1", duration)
+    context = _transcription_context(project)
+    projected = _estimated_cost(model, duration) + _estimated_cost("whisper-1", duration)
     ensure_budget(projected)
 
     semantic = _transcribe(
-        audio_path, base_url=base_url, api_key=api_key, model=model, language=language
+        audio_path,
+        api_key=api_key,
+        model=model,
+        language=language,
+        context=context,
     )
     semantic_text = str(semantic.get("text") or "").strip()
     calls = [{"model": model, "estimated_cost_usd": round(_estimated_cost(model, duration), 4)}]
-    timed_lines: list[dict[str, Any]] = []
-
-    if settings["speech_provider"] == "openai":
-        timed = _transcribe(
-            audio_path,
-            base_url=OPENAI_BASE_URL,
-            api_key=api_key,
-            model="whisper-1",
-            language=language,
-            timed=True,
-        )
-        timed_lines = timed_transcription_to_lines(timed)
-        calls.append({
-            "model": "whisper-1",
-            "estimated_cost_usd": round(_estimated_cost("whisper-1", duration), 4),
-        })
-
-    initial_audit = audit_transcript(project.get("lyrics") or [], semantic_text)
-    escalated = False
-    if (
-        settings["speech_provider"] == "openai"
-        and model == "gpt-4o-mini-transcribe"
-        and initial_audit["global_similarity"] < 0.72
-    ):
-        extra_cost = _estimated_cost("gpt-4o-transcribe", duration)
-        ensure_budget(projected + extra_cost)
-        precise = _transcribe(
-            audio_path,
-            base_url=OPENAI_BASE_URL,
-            api_key=api_key,
-            model="gpt-4o-transcribe",
-            language=language,
-        )
-        precise_text = str(precise.get("text") or "").strip()
-        precise_audit = audit_transcript(project.get("lyrics") or [], precise_text)
-        if precise_audit["global_similarity"] >= initial_audit["global_similarity"]:
-            semantic_text = precise_text
-        calls.append({"model": "gpt-4o-transcribe", "estimated_cost_usd": round(extra_cost, 4)})
-        escalated = True
+    timed = _transcribe(
+        audio_path,
+        api_key=api_key,
+        model="whisper-1",
+        language=language,
+        context=context,
+        timed=True,
+    )
+    timed_lines = timed_transcription_to_lines(timed)
+    calls.append({
+        "model": "whisper-1",
+        "estimated_cost_usd": round(_estimated_cost("whisper-1", duration), 4),
+    })
 
     total_cost = sum(float(call["estimated_cost_usd"]) for call in calls)
     record_usage(cost_usd=total_cost, audio_seconds=duration * len(calls), requests=len(calls))
     return semantic_text, timed_lines, {
         "calls": calls,
         "estimated_cost_usd": round(total_cost, 4),
-        "escalated": escalated,
+        "quality_gate": "local_acoustic_validation",
     }
 
 
@@ -404,88 +400,13 @@ def _try_timed_realign(
     }
 
 
-def _extract_json_object(value: str) -> dict[str, Any]:
-    match = re.search(r"\{.*\}", value, re.DOTALL)
-    if not match:
-        return {}
-    try:
-        result = json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return {}
-    return result if isinstance(result, dict) else {}
-
-
-def _review_with_claude(report: dict[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
-    api_key = get_secret("anthropic")
-    if not api_key:
-        raise AiReviewError("Ajoutez la clé API Anthropic pour utiliser Claude.")
-    compact_issues = [
-        {
-            "line": item["line_number"],
-            "text": item["text"],
-            "similarity": item["similarity"],
-            "status": item["status"],
-        }
-        for item in report.get("issues", [])[:40]
-    ]
-    prompt = (
-        "Tu analyses un contrôle de paroles de karaoké. Tu ne reçois pas l'audio : ne prétends jamais "
-        "l'avoir écouté. Classe seulement les divergences textuelles. Réponds en JSON strict avec les clés "
-        '"summary" (une phrase en français), "priority_lines" (liste de numéros), et "version_risk" '
-        '(low, medium ou high). Données : '
-        + json.dumps({
-            "global_similarity": report.get("global_similarity"),
-            "line_count": report.get("line_count"),
-            "issues": compact_issues,
-        }, ensure_ascii=False)
-    )
-    body = json.dumps({
-        "model": settings["analysis_model"],
-        "max_tokens": 500,
-        "temperature": 0,
-        "messages": [{"role": "user", "content": prompt}],
-    }).encode("utf-8")
-    response = _http_json(
-        f"{ANTHROPIC_BASE_URL}/messages",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        body=body,
-    )
-    text = "\n".join(
-        str(block.get("text") or "")
-        for block in (response.get("content") or [])
-        if block.get("type") == "text"
-    )
-    parsed = _extract_json_object(text)
-    return {
-        "provider": "Anthropic Claude",
-        "model": settings["analysis_model"],
-        "summary": str(parsed.get("summary") or "Analyse Claude terminée."),
-        "priority_lines": [int(value) for value in (parsed.get("priority_lines") or []) if str(value).isdigit()][:20],
-        "version_risk": str(parsed.get("version_risk") or "unknown"),
-        "audio_review": False,
-    }
-
-
 def automatic_review_available() -> bool:
     settings = load_settings()
-    if not settings["enabled"] or not settings["automatic"]:
-        return False
-    if settings["speech_provider"] == "openai" and not get_secret("openai"):
-        return False
-    if settings["speech_provider"] == "compatible" and not get_secret("compatible"):
-        return False
-    if settings["analysis_provider"] == "anthropic" and not get_secret("anthropic"):
-        return False
-    return settings["speech_provider"] != "local" or settings["analysis_provider"] != "local"
+    return bool(settings["enabled"] and settings["automatic"] and get_secret("openai"))
 
 
 def run_ai_review(project_id: str) -> None:
     project = read_project(project_id)
-    settings = load_settings()
     folder = project_dir(project_id)
     files = project.get("files") or {}
     vocals_name = str(files.get("vocals") or "")
@@ -499,25 +420,14 @@ def run_ai_review(project_id: str) -> None:
 
     temporary_audio = folder / "_ai-review.mp3"
     try:
-        semantic_text = " ".join(
-            str(line.get("text") or "") for line in (project.get("lyrics_transcribed") or [])
-        ).strip()
-        timed_transcription: list[dict[str, Any]] = []
-        usage: dict[str, Any] = {"calls": [], "estimated_cost_usd": 0.0, "escalated": False}
-        acoustic_provider = "Moteur local"
-        independent_audio = False
-
-        if settings["speech_provider"] != "local":
-            if not vocals or not vocals.exists():
-                raise AiReviewError("La voix isolée n’est pas disponible pour le contrôle IA.")
-            project["ai_review"]["message"] = "Écoute de la voix isolée par le fournisseur IA"
-            write_project(project)
-            _compress_vocals(vocals, temporary_audio)
-            semantic_text, timed_transcription, usage = _perform_openai_cascade(
-                temporary_audio, project, settings
-            )
-            acoustic_provider = "OpenAI" if settings["speech_provider"] == "openai" else "API compatible"
-            independent_audio = True
+        if not vocals or not vocals.exists():
+            raise AiReviewError("La voix isolée n’est pas disponible pour le contrôle OpenAI.")
+        project["ai_review"]["message"] = "Double écoute de la voix isolée par OpenAI"
+        write_project(project)
+        _compress_vocals(vocals, temporary_audio)
+        semantic_text, timed_transcription, usage = _perform_openai_review(
+            temporary_audio, project
+        )
 
         project["_ai_transcript_text"] = semantic_text
         if timed_transcription:
@@ -529,36 +439,31 @@ def run_ai_review(project_id: str) -> None:
             realignment = {"attempted": False, "applied": False}
 
         report = audit_transcript(project.get("lyrics") or [], semantic_text)
-        analysis: dict[str, Any] = {
-            "provider": "Analyse locale",
-            "summary": "Les divergences ont été classées par comparaison déterministe.",
+        validation: dict[str, Any] = {
+            "provider": "Validation acoustique locale",
+            "summary": (
+                "La transcription OpenAI et ses timestamps ont été comparés aux paroles, "
+                "puis toute nouvelle synchronisation a été contrôlée localement."
+            ),
             "priority_lines": [item["line_number"] for item in report["issues"][:20]],
-            "audio_review": False,
+            "audio_review": True,
         }
-        analysis_warning = ""
-        if settings["analysis_provider"] == "anthropic":
-            try:
-                analysis = _review_with_claude(report, settings)
-            except AiReviewError as exc:
-                analysis_warning = str(exc)
 
         issue_ratio = (report["review_lines"] + report["missing_lines"]) / max(1, report["line_count"])
         status = "confirmed" if report["global_similarity"] >= 0.78 and issue_ratio <= 0.15 else "attention"
         message = (
             "Le contrôle externe concorde avec les paroles et les repères locaux."
-            if status == "confirmed" and independent_audio
+            if status == "confirmed"
             else "Le contrôle IA a isolé les passages qui méritent encore une écoute."
-            if independent_audio
-            else "Analyse textuelle terminée sans seconde écoute externe."
         )
         project["ai_review"] = {
             "status": status,
             "message": message,
-            "acoustic_provider": acoustic_provider,
-            "acoustic_model": settings.get("speech_model") if independent_audio else "local",
-            "independent_audio": independent_audio,
-            "analysis": analysis,
-            "analysis_warning": analysis_warning,
+            "acoustic_provider": "OpenAI",
+            "acoustic_model": OPENAI_TRANSCRIPTION_MODEL,
+            "timestamp_model": "whisper-1",
+            "independent_audio": True,
+            "validation": validation,
             "report": report,
             "realignment": realignment,
             "usage": usage,
@@ -591,7 +496,6 @@ def run_ai_review(project_id: str) -> None:
 
 
 def test_provider_connection(provider: str) -> dict[str, Any]:
-    settings = load_settings()
     if provider == "openai":
         key = get_secret("openai")
         if not key:
@@ -603,29 +507,4 @@ def test_provider_connection(provider: str) -> dict[str, Any]:
             timeout=30,
         )
         return {"ok": True, "provider": "OpenAI"}
-    if provider == "anthropic":
-        key = get_secret("anthropic")
-        if not key:
-            raise AiReviewError("Ajoutez d’abord une clé Anthropic.")
-        _http_json(
-            f"{ANTHROPIC_BASE_URL}/models",
-            method="GET",
-            headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-            timeout=30,
-        )
-        return {"ok": True, "provider": "Anthropic Claude"}
-    if provider == "compatible":
-        key = get_secret("compatible")
-        if not key:
-            raise AiReviewError("Ajoutez d’abord la clé de l’API compatible.")
-        base = settings["compatible_base_url"]
-        if not base.endswith("/v1"):
-            base += "/v1"
-        _http_json(
-            f"{base}/models",
-            method="GET",
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=30,
-        )
-        return {"ok": True, "provider": "API compatible"}
     raise AiReviewError("Fournisseur inconnu.")

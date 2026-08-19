@@ -1,8 +1,54 @@
+from app import ai_review
 from app.ai_review import (
     _quality_is_strictly_better,
+    _transcription_context,
     audit_transcript,
     timed_transcription_to_lines,
 )
+
+
+def test_transcription_context_uses_spelling_hints_not_full_lyrics():
+    context = _transcription_context({
+        "title": "Le jour le plus froid du monde",
+        "artist": "Dionysos",
+        "lyrics": [
+            {"text": "On dit que je suis né avec le cœur gelé"},
+            {"text": "Madeleine réparait les mécaniques extraordinaires"},
+        ],
+    })
+
+    assert "Dionysos" in context
+    assert "Madeleine" in context
+    assert "extraordinaires" in context
+    assert "On dit que je suis né" not in context
+    assert len(context) <= 850
+
+
+def test_gpt_transcribe_receives_language_and_spelling_context(monkeypatch, tmp_path):
+    audio = tmp_path / "voice.mp3"
+    audio.write_bytes(b"test-audio")
+    captured = {}
+
+    def fake_http(url, **kwargs):
+        captured["url"] = url
+        captured["body"] = kwargs["body"].decode("utf-8", errors="replace")
+        return {"text": "bonjour"}
+
+    monkeypatch.setattr(ai_review, "_http_json", fake_http)
+
+    result = ai_review._transcribe(
+        audio,
+        api_key="sk-test",
+        model="gpt-transcribe",
+        language="fr",
+        context="Titre et vocabulaire",
+    )
+
+    assert result == {"text": "bonjour"}
+    assert captured["url"].endswith("/audio/transcriptions")
+    assert 'name="languages[]"' in captured["body"]
+    assert 'name="prompt"' in captured["body"]
+    assert "Titre et vocabulaire" in captured["body"]
 
 
 def test_audit_transcript_matches_accents_and_flags_missing_lines():

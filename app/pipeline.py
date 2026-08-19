@@ -246,7 +246,7 @@ def process_project(project_id: str) -> None:
                 project,
                 stage="transcription",
                 progress=82,
-                message="Contrôle IA indépendant des paroles et des timings",
+                message="Contrôle acoustique OpenAI des paroles et des timings",
             )
             run_ai_review(project_id)
             project = read_project(project_id)

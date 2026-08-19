@@ -125,39 +125,20 @@ async function api(url, options = {}) {
 
 function renderAiPrivacy() {
   const settings = state.aiSettings;
-  const externalAudio = settings?.enabled && settings.speech_provider !== 'local';
+  const externalAudio = settings?.enabled;
   $('#privacyNote').textContent = externalAudio
-    ? '⌘ Traitement local, sauf le contrôle IA : la voix isolée est envoyée au fournisseur choisi'
+    ? '⌘ Traitement local, sauf le contrôle OpenAI : la voix isolée est envoyée à OpenAI'
     : '⌘ Traitement local — votre musique ne quitte pas cet ordinateur';
-}
-
-function toggleAiProviderFields() {
-  const speech = $('#aiSpeechProviderInput').value;
-  const analysis = $('#aiAnalysisProviderInput').value;
-  $('#openAiSettingsFields').classList.toggle('hidden', speech !== 'openai');
-  $('#compatibleSettingsFields').classList.toggle('hidden', speech !== 'compatible');
-  $('#anthropicSettingsFields').classList.toggle('hidden', analysis !== 'anthropic');
 }
 
 function fillAiSettingsForm(settings) {
   $('#aiEnabledInput').checked = Boolean(settings.enabled);
   $('#aiAutomaticInput').checked = Boolean(settings.automatic);
-  $('#aiSpeechProviderInput').value = settings.speech_provider || 'openai';
-  $('#aiSpeechModelInput').value = settings.speech_model || 'gpt-4o-mini-transcribe';
-  $('#aiAnalysisProviderInput').value = settings.analysis_provider || 'local';
-  $('#aiAnalysisModelInput').value = settings.analysis_model || 'claude-haiku-4-5';
-  $('#compatibleBaseUrlInput').value = settings.compatible_base_url || '';
-  $('#compatibleModelInput').value = settings.compatible_model || '';
   $('#aiBudgetInput').value = Number(settings.monthly_budget_usd || 5);
   $('#openAiKeyState').textContent = settings.keys?.openai ? '· clé enregistrée' : '· aucune clé';
-  $('#anthropicKeyState').textContent = settings.keys?.anthropic ? '· clé enregistrée' : '· aucune clé';
-  $('#compatibleKeyState').textContent = settings.keys?.compatible ? '· clé enregistrée' : '· aucune clé';
   $('#openAiKeyInput').value = '';
-  $('#anthropicKeyInput').value = '';
-  $('#compatibleKeyInput').value = '';
   const used = Number(settings.usage?.estimated_cost_usd || 0);
   $('#aiUsageStatus').textContent = `${used.toFixed(3)} $ estimé ce mois-ci sur ${Number(settings.monthly_budget_usd || 5).toFixed(2)} $.`;
-  toggleAiProviderFields();
 }
 
 async function loadAiSettings() {
@@ -177,16 +158,8 @@ function readAiSettingsForm() {
   return {
     enabled: $('#aiEnabledInput').checked,
     automatic: $('#aiAutomaticInput').checked,
-    speech_provider: $('#aiSpeechProviderInput').value,
-    speech_model: $('#aiSpeechModelInput').value,
-    analysis_provider: $('#aiAnalysisProviderInput').value,
-    analysis_model: $('#aiAnalysisModelInput').value.trim() || 'claude-haiku-4-5',
-    compatible_base_url: $('#compatibleBaseUrlInput').value.trim(),
-    compatible_model: $('#compatibleModelInput').value.trim(),
     monthly_budget_usd: Number($('#aiBudgetInput').value || 5),
     openai_api_key: $('#openAiKeyInput').value.trim(),
-    anthropic_api_key: $('#anthropicKeyInput').value.trim(),
-    compatible_api_key: $('#compatibleKeyInput').value.trim(),
   };
 }
 
@@ -211,15 +184,13 @@ $('#aiSettingsButton').addEventListener('click', async () => {
 });
 $('#closeAiSettingsButton').addEventListener('click', () => $('#aiSettingsDialog').close());
 $('#cancelAiSettingsButton').addEventListener('click', () => $('#aiSettingsDialog').close());
-$('#aiSpeechProviderInput').addEventListener('change', toggleAiProviderFields);
-$('#aiAnalysisProviderInput').addEventListener('change', toggleAiProviderFields);
 $('#aiSettingsForm').addEventListener('submit', async event => {
   event.preventDefault();
   const button = $('#saveAiSettingsButton');
   button.disabled = true;
   try {
     await saveAiSettings(true);
-    toast('Réglages du contrôle IA enregistrés.');
+    toast('Réglages du contrôle OpenAI enregistrés.');
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; }
 });
@@ -599,7 +570,7 @@ function renderAiReview(project) {
   } else {
     status.textContent = enabled
       ? 'Prêt — le contrôle compare une seconde écoute avec les repères locaux.'
-      : 'Facultatif — configurez un fournisseur pour obtenir un deuxième avis.';
+      : 'Facultatif — ajoutez votre clé OpenAI pour obtenir une seconde mesure audio.';
   }
 
   const report = review.report;
@@ -610,7 +581,7 @@ function renderAiReview(project) {
   const cost = Number(review.usage?.estimated_cost_usd || 0);
   const realignment = review.realignment?.applied ? 'Améliorés' : review.realignment?.attempted ? 'Conservés' : 'Non modifiés';
   const external = review.independent_audio ? review.acoustic_provider : 'Aucune écoute externe';
-  const summary = review.analysis?.summary || '';
+  const summary = review.validation?.summary || '';
   details.classList.remove('hidden');
   details.innerHTML = `
     <span><b>${report.confirmed_lines}/${report.line_count}</b><small>lignes reconnues</small></span>
@@ -628,10 +599,10 @@ $('#runAiReviewButton').addEventListener('click', async () => {
   button.disabled = true;
   try {
     await api(`/api/projects/${state.project.id}/ai-review`, { method: 'POST' });
-    state.project.ai_review = { status: 'queued', message: 'Contrôle IA ajouté à la file' };
+    state.project.ai_review = { status: 'queued', message: 'Contrôle OpenAI ajouté à la file' };
     renderAiReview(state.project);
     startPolling();
-    toast('Contrôle IA lancé. Vous pouvez suivre son avancement ici.');
+    toast('Contrôle OpenAI lancé. Vous pouvez suivre son avancement ici.');
   } catch (error) {
     button.disabled = false;
     toast(error.message);
