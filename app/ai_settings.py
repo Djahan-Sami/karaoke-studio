@@ -21,13 +21,18 @@ USAGE_FILE = SETTINGS_DIR / "ai-usage.json"
 DEFAULT_SETTINGS: dict[str, Any] = {
     "enabled": False,
     "automatic": True,
+    "local_qwen_enabled": True,
+    "external_review_enabled": True,
     "monthly_budget_usd": 5.0,
 }
 
 OPENAI_TRANSCRIPTION_MODEL = "gpt-transcribe"
 
 _LOCK = threading.RLock()
-_SECRET_ENV = {"openai": "OPENAI_API_KEY"}
+_SECRET_ENV = {
+    "groq": "GROQ_API_KEY",
+    "openai": "OPENAI_API_KEY",
+}
 _LEGACY_SETTING_KEYS = {
     "speech_provider",
     "speech_model",
@@ -143,6 +148,8 @@ def validate_settings(value: dict[str, Any]) -> dict[str, Any]:
     settings.update({key: item for key, item in value.items() if key in DEFAULT_SETTINGS})
     settings["enabled"] = bool(settings["enabled"])
     settings["automatic"] = bool(settings["automatic"])
+    settings["local_qwen_enabled"] = bool(settings["local_qwen_enabled"])
+    settings["external_review_enabled"] = bool(settings["external_review_enabled"])
 
     try:
         budget = float(settings["monthly_budget_usd"])
@@ -216,16 +223,46 @@ def record_usage(*, cost_usd: float, audio_seconds: float, requests: int = 1) ->
 
 
 def public_settings() -> dict[str, Any]:
+    from .qwen_alignment import public_status as qwen_public_status
+
     settings = load_settings()
     usage = current_usage()
+    keys = {
+        "groq": bool(get_secret("groq")),
+        "openai": bool(get_secret("openai")),
+    }
+    external_provider = (
+        "groq" if keys["groq"] else "openai" if keys["openai"] else ""
+    ) if settings["external_review_enabled"] else ""
+    if external_provider == "groq":
+        speech_model = timestamp_model = "whisper-large-v3"
+    elif external_provider == "openai":
+        speech_model, timestamp_model = OPENAI_TRANSCRIPTION_MODEL, "whisper-1"
+    else:
+        speech_model = timestamp_model = "qwen3-forced-aligner-0.6b"
     return {
         **settings,
-        "provider": "openai",
-        "speech_model": OPENAI_TRANSCRIPTION_MODEL,
-        "timestamp_model": "whisper-1",
-        "keys": {"openai": bool(get_secret("openai"))},
+        "provider": external_provider or "qwen_local",
+        "speech_model": speech_model,
+        "timestamp_model": timestamp_model,
+        "keys": keys,
+        "qwen": qwen_public_status(),
         "usage": usage,
         "capabilities": {
+            "qwen_local": {
+                "audio": True,
+                "timed_support": True,
+                "description": (
+                    "Qwen ForcedAligner recale localement les paroles exactes, sans envoyer l’audio."
+                ),
+            },
+            "groq": {
+                "audio": True,
+                "timed_support": True,
+                "description": (
+                    "Whisper Large V3 fournit gratuitement une seconde écoute et des timestamps."
+                ),
+            },
             "openai": {
                 "audio": True,
                 "timed_support": True,

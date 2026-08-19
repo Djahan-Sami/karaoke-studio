@@ -15,7 +15,7 @@
       <span>Karaoké <b>Studio</b></span>
     </a>
     <div class="topbar-actions">
-      <button id="aiSettingsButton" class="exports-button" type="button">Contrôle OpenAI</button>
+      <button id="aiSettingsButton" class="exports-button" type="button">Contrôle qualité</button>
       <button class="exports-button" type="button" data-open-exports>Ouvrir mes exports</button>
       <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
     </div>
@@ -189,8 +189,8 @@
           <div id="aiReviewBox" class="ai-review-box">
             <div class="ai-review-heading">
               <div>
-                <strong>Contrôle acoustique OpenAI</strong>
-                <small id="aiReviewStatus">Facultatif — une seconde mesure audio, validée par l’alignement local.</small>
+                <strong>Contrôle automatique des timings</strong>
+                <small id="aiReviewStatus">Facultatif — recale les paroles exactes sans accepter de régression.</small>
               </div>
               <button id="runAiReviewButton" class="mini-button" type="button">Contrôler maintenant</button>
             </div>
@@ -253,32 +253,55 @@
   <dialog id="aiSettingsDialog" class="settings-dialog">
     <form id="aiSettingsForm" method="dialog">
       <div class="settings-heading">
-        <div><span class="eyebrow">Facultatif</span><h2>Contrôle OpenAI</h2></div>
+        <div><span class="eyebrow">Facultatif</span><h2>Contrôle qualité</h2></div>
         <button id="closeAiSettingsButton" class="dialog-close" type="button" aria-label="Fermer">×</button>
       </div>
-      <p class="settings-intro">OpenAI écoute la voix isolée deux fois : GPT Transcribe vérifie les mots et Whisper mesure leurs timestamps. L’application n’applique ensuite un recalage que si le contrôle acoustique local confirme une amélioration.</p>
+      <p class="settings-intro">L’application peut recaler les paroles exactes avec Qwen sur cet ordinateur, puis demander une seconde écoute à Groq ou OpenAI. Un nouveau timing n’est gardé que s’il améliore objectivement le résultat.</p>
       <label class="settings-toggle">
         <input id="aiEnabledInput" type="checkbox">
-        <span><strong>Activer le contrôle OpenAI</strong><small>La voix isolée est envoyée à OpenAI uniquement lorsque ce contrôle est actif.</small></span>
+        <span><strong>Activer le contrôle qualité</strong><small>Vous choisissez ci-dessous les moteurs utilisés.</small></span>
       </label>
       <label class="settings-toggle">
         <input id="aiAutomaticInput" type="checkbox" checked>
         <span><strong>Lancer automatiquement</strong><small>Après la recherche des paroles, y compris dans une file de chansons.</small></span>
       </label>
+      <label class="settings-toggle">
+        <input id="externalReviewEnabledInput" type="checkbox" checked>
+        <span><strong>Autoriser une seconde écoute en ligne</strong><small>N’envoie la voix isolée que si une clé Groq ou OpenAI est aussi enregistrée.</small></span>
+      </label>
 
       <div class="settings-section">
-        <div class="settings-section-title"><strong>Méthode haute fiabilité</strong><small>GPT Transcribe + timestamps Whisper + validation acoustique locale.</small></div>
+        <div class="settings-section-title"><strong>1. Alignement local Qwen — recommandé</strong><small id="qwenLocalState">Paroles et audio restent sur cet ordinateur.</small></div>
+        <label class="settings-toggle">
+          <input id="qwenEnabledInput" type="checkbox" checked>
+          <span><strong>Utiliser Qwen ForcedAligner</strong><small>Téléchargement unique d’environ 1,9 Go au premier contrôle. Plus lent sur cet ordinateur, mais gratuit et privé.</small></span>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title"><strong>2. Seconde écoute Groq — gratuite</strong><small>Whisper Large V3 vérifie les mots et propose ses propres timestamps. Groq est prioritaire si les deux clés sont présentes.</small></div>
+        <div class="settings-provider-fields">
+          <label>Clé API Groq <small id="groqKeyState"></small>
+            <input id="groqKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+          </label>
+          <button class="mini-button test-ai-provider" type="button" data-provider="groq">Tester Groq</button>
+          <small class="settings-warning">Le palier gratuit de Groq a des limites d’usage. La voix isolée lui est envoyée uniquement si cette clé est configurée.</small>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-title"><strong>3. OpenAI — option payante</strong><small>Utilisé seulement lorsqu’aucune clé Groq n’est enregistrée.</small></div>
         <div class="settings-provider-fields">
           <label>Clé API OpenAI <small id="openAiKeyState"></small>
             <input id="openAiKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
           </label>
           <button class="mini-button test-ai-provider" type="button" data-provider="openai">Tester OpenAI</button>
-          <small class="settings-warning">La clé API et sa facturation sont distinctes de votre abonnement ChatGPT.</small>
+          <small class="settings-warning">La clé API et sa facturation sont distinctes de votre abonnement ChatGPT. Elle reste chiffrée dans votre profil Windows.</small>
         </div>
       </div>
 
       <div class="settings-budget">
-        <label>Plafond mensuel estimé
+        <label>Plafond OpenAI mensuel
           <span><input id="aiBudgetInput" type="number" min="0.1" max="1000" step="0.5" value="5"> $</span>
         </label>
         <small id="aiUsageStatus">Aucune dépense estimée ce mois-ci.</small>
@@ -291,6 +314,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=27" defer></script>
+  <script src="/static/app.js?v=28" defer></script>
 </body>
 </html>

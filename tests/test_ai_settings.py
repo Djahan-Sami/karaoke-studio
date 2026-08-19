@@ -34,6 +34,8 @@ def test_legacy_inferior_providers_and_keys_are_removed(monkeypatch, tmp_path):
     assert settings == {
         "enabled": True,
         "automatic": True,
+        "local_qwen_enabled": True,
+        "external_review_enabled": True,
         "monthly_budget_usd": 5.0,
     }
     raw_settings = ai_settings.SETTINGS_FILE.read_text(encoding="utf-8")
@@ -44,18 +46,22 @@ def test_legacy_inferior_providers_and_keys_are_removed(monkeypatch, tmp_path):
     assert "compatible" not in raw_secrets
 
 
+@pytest.mark.parametrize("provider,secret", [
+    ("openai", "sk-test-secret"),
+    ("groq", "gsk-test-secret"),
+])
 @pytest.mark.skipif(os.name != "nt", reason="Le coffre DPAPI est spécifique à Windows")
-def test_api_key_is_encrypted_and_never_exposed(monkeypatch, tmp_path):
+def test_api_key_is_encrypted_and_never_exposed(monkeypatch, tmp_path, provider, secret):
     _redirect_files(monkeypatch, tmp_path)
 
-    ai_settings.set_secret("openai", "sk-test-secret")
+    ai_settings.set_secret(provider, secret)
 
     raw = ai_settings.SECRETS_FILE.read_text(encoding="utf-8")
-    assert "sk-test-secret" not in raw
-    assert ai_settings.get_secret("openai") == "sk-test-secret"
+    assert secret not in raw
+    assert ai_settings.get_secret(provider) == secret
     public = ai_settings.public_settings()
-    assert public["keys"]["openai"] is True
-    assert "sk-test-secret" not in str(public)
+    assert public["keys"][provider] is True
+    assert secret not in str(public)
 
 
 def test_monthly_budget_blocks_the_next_request(monkeypatch, tmp_path):

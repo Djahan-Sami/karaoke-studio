@@ -2,3 +2,13 @@
 demucs>=4.0.1
 whisperx>=3.4
 pip-system-certs>=5.3; platform_system == "Windows"
+# Minimal runtime used by Qwen3 ForcedAligner. The qwen-asr package itself is
+# installed separately by the Windows launcher with --no-deps because its full
+# dependency list includes the obsolete Python `sox` wrapper, unused here.
+transformers==4.57.6
+accelerate==1.12.0
+qwen-omni-utils==0.0.9
+librosa==0.11.0
+soundfile==0.14.0
+nagisa==0.2.11
+soynlp==0.0.493

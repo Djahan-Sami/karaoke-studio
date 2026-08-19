@@ -1,6 +1,6 @@
 # Karaoke Studio
 
-> Turn a song into an editable karaoke project, locally by default, with an optional external AI second opinion.
+> Turn a song into an editable karaoke project, locally by default, with strict timing quality controls.
 
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local%20web%20app-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -29,7 +29,9 @@ The project was designed as a practical experiment around music source separatio
 - Show fewer phrases automatically when long text needs additional rows, with a two-second preparation cue.
 - Export the MP4, instrumental, isolated vocals, and SRT/ASS subtitles.
 - Run locally by default, without uploading songs to a third-party service.
-- Optionally ask OpenAI for an independent GPT Transcribe vocal transcript and a Whisper word-timestamp track, with a strict local acoustic quality gate and a monthly cost cap.
+- Optionally realign the exact lyrics locally with Qwen3 ForcedAligner (free, private, approximately 1.9 GB on first use).
+- Optionally ask Groq Whisper Large V3 for a free independent transcript and word-timestamp track, or use OpenAI as a paid fallback.
+- Reject every proposed timing change unless the existing local acoustic quality gate measures a strict improvement.
 
 ## How it works
 
@@ -41,10 +43,12 @@ flowchart LR
     B --> C[Accompaniment]
     B --> D[Isolated vocals]
     D --> E[WhisperX timing hints]
-    D -. Optional second opinion .-> I[OpenAI GPT Transcribe + Whisper timestamps]
+    D -. Local forced alignment .-> Q[Qwen3 ForcedAligner]
+    D -. Optional online second opinion .-> I[Groq Whisper or OpenAI]
     A --> F[Global acoustic alignment]
     D --> F
     E --> F
+    Q --> F
     I -. Additional evidence .-> F
     L[Trusted online or pasted lyrics] --> F
     C --> G[Karaoke editor]
@@ -93,6 +97,7 @@ Install the application and AI dependencies:
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements-ai.txt
+python -m pip install --no-deps qwen-asr==0.0.6
 ```
 
 Start the local server:
@@ -146,6 +151,7 @@ Environment variables are optional:
 | `KARAOKE_WHISPER_MODEL` | Whisper model used on CPU or GPU | `small` on CPU, `large-v3` on CUDA |
 | `KARAOKE_PROJECTS_DIR` | Local project storage | `work/projects` |
 | `KARAOKE_OUTPUTS_DIR` | Export directory | `Exports` |
+| `GROQ_API_KEY` | Optional Groq transcription key; the interface can also store it encrypted with Windows DPAPI | unset |
 | `OPENAI_API_KEY` | Optional OpenAI transcription key; the interface can also store it encrypted with Windows DPAPI | unset |
 
 ## Tests
@@ -163,7 +169,7 @@ The GitHub Actions workflow runs the lightweight test suite on every push and pu
 
 Karaoke Studio processes files locally by default. The repository ignores imported songs, separated stems, model caches, lyrics projects, rendered videos, and local settings.
 
-If the optional OpenAI control is enabled, the isolated vocal track is compressed and sent to OpenAI for two independent measurements. The temporary compressed file is deleted after the request. The API key entered in the interface is encrypted for the current Windows user and is not stored in project files or committed to Git.
+Qwen alignment runs entirely on the computer. If the separate online-listening option is enabled and a Groq or OpenAI key is configured, the isolated vocal track is compressed and sent to the selected provider. Groq is preferred when both keys exist. The temporary compressed file is deleted after the request. Keys entered in the interface are encrypted for the current Windows user and are not stored in project files or committed to Git.
 
 You are responsible for having the rights required to process, publish, or distribute any music and lyrics used with the application. No copyrighted song is included in this repository.
 
@@ -175,7 +181,8 @@ The optional Genius and Paroles.net fallbacks read public lyric pages selected f
 - Sung-word recognition is less reliable than ordinary speech recognition.
 - The experimental Genius and Paroles.net extractors depend on third-party HTML and are not licensed lyrics APIs.
 - CPU processing can take several minutes per song.
-- External OpenAI control requires the user's own API key and is billed by OpenAI.
+- Qwen ForcedAligner is substantially slower on a CPU and downloads approximately 1.9 GB on first use.
+- Groq's free service has rate and daily usage limits; OpenAI requires the user's own paid API key.
 - No external model can guarantee perfect karaoke timing; every proposed change therefore has to pass the local acoustic quality gate before it replaces the existing synchronization.
 - The local job runner is intended for one user and is not yet a production queue.
 
@@ -190,7 +197,7 @@ The optional Genius and Paroles.net fallbacks read public lyric pages selected f
 
 ## Built with
 
-[Demucs](https://github.com/facebookresearch/demucs), [WhisperX](https://github.com/m-bain/whisperX), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [FastAPI](https://fastapi.tiangolo.com/), and a vanilla HTML/CSS/JavaScript interface.
+[Demucs](https://github.com/facebookresearch/demucs), [WhisperX](https://github.com/m-bain/whisperX), [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR), [yt-dlp](https://github.com/yt-dlp/yt-dlp), [FFmpeg](https://ffmpeg.org/), [FastAPI](https://fastapi.tiangolo.com/), and a vanilla HTML/CSS/JavaScript interface.
 
 ## License
 

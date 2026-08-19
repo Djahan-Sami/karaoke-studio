@@ -123,7 +123,7 @@ namespace KaraokeStudioLauncher
                 python,
                 new[] {
                     "-c",
-                    "import importlib.util,sys; names=['fastapi','uvicorn','demucs','whisperx','yt_dlp']; sys.exit(0 if all(importlib.util.find_spec(name) for name in names) else 1)"
+                    "import importlib.util,sys; names=['fastapi','uvicorn','demucs','whisperx','yt_dlp','qwen_asr']; sys.exit(0 if all(importlib.util.find_spec(name) for name in names) else 1)"
                 },
                 false
             ) == 0;
@@ -137,7 +137,11 @@ namespace KaraokeStudioLauncher
                 return false;
             if (Run(python, new[] { "-m", "pip", "install", "--upgrade", "pip", "--use-feature", "truststore" }, true) != 0)
                 return false;
-            return Run(python, new[] { "-m", "pip", "install", "-r", requirements }, true) == 0 && PythonIsReady(python);
+            if (Run(python, new[] { "-m", "pip", "install", "-r", requirements }, true) != 0)
+                return false;
+            if (Run(python, new[] { "-m", "pip", "install", "--no-deps", "qwen-asr==0.0.6" }, true) != 0)
+                return false;
+            return PythonIsReady(python);
         }
 
         private static int Run(string executable, IEnumerable<string> arguments, bool visible)

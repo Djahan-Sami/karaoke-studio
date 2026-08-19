@@ -26,6 +26,8 @@ from .timing import tighten_final_word_timings
 
 
 OPENAI_BASE_URL = "https://api.openai.com/v1"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_TRANSCRIPTION_MODEL = "whisper-large-v3"
 TRANSCRIPTION_COST_PER_MINUTE = {
     "gpt-transcribe": 0.0045,
     "whisper-1": 0.006,
@@ -164,6 +166,7 @@ def _http_json(
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
     timeout: int = 240,
+    provider_name: str = "OpenAI",
 ) -> dict[str, Any]:
     request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
     try:
@@ -177,18 +180,24 @@ def _http_json(
         except json.JSONDecodeError:
             pass
         if exc.code == 401:
-            raise AiReviewError("La clé API a été refusée par OpenAI.") from None
+            raise AiReviewError(f"La clé API a été refusée par {provider_name}.") from None
         if exc.code == 429:
-            raise AiReviewError("OpenAI a atteint sa limite temporaire ou son crédit disponible.") from None
-        raise AiReviewError(f"OpenAI a répondu avec l’erreur {exc.code} : {detail[:300]}") from None
+            raise AiReviewError(
+                f"{provider_name} a atteint sa limite temporaire ou son crédit disponible."
+            ) from None
+        raise AiReviewError(
+            f"{provider_name} a répondu avec l’erreur {exc.code} : {detail[:300]}"
+        ) from None
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise AiReviewError(f"OpenAI est momentanément inaccessible ({type(exc).__name__}).") from None
+        raise AiReviewError(
+            f"{provider_name} est momentanément inaccessible ({type(exc).__name__})."
+        ) from None
     try:
         result = json.loads(payload)
     except json.JSONDecodeError:
-        raise AiReviewError("OpenAI a renvoyé une réponse illisible.") from None
+        raise AiReviewError(f"{provider_name} a renvoyé une réponse illisible.") from None
     if not isinstance(result, dict):
-        raise AiReviewError("OpenAI a renvoyé un format inattendu.")
+        raise AiReviewError(f"{provider_name} a renvoyé un format inattendu.")
     return result
 
 
@@ -224,13 +233,15 @@ def _transcribe(
     language: str,
     context: str,
     timed: bool = False,
+    base_url: str = OPENAI_BASE_URL,
+    provider_name: str = "OpenAI",
 ) -> dict[str, Any]:
     if not api_key:
-        raise AiReviewError("Ajoutez d’abord la clé API OpenAI dans les réglages.")
+        raise AiReviewError(f"Ajoutez d’abord la clé API {provider_name} dans les réglages.")
     fields = [("model", model)]
     language_hint = "" if language in {"", "auto"} else language
     if language_hint:
-        if model == "gpt-transcribe":
+        if provider_name == "OpenAI" and model == "gpt-transcribe":
             fields.append(("languages[]", language_hint))
         else:
             fields.append(("language", language_hint))
@@ -246,9 +257,10 @@ def _transcribe(
         fields.append(("response_format", "json"))
     body, content_type = _multipart(fields, audio_path)
     return _http_json(
-        f"{OPENAI_BASE_URL}/audio/transcriptions",
+        f"{base_url}/audio/transcriptions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": content_type},
         body=body,
+        provider_name=provider_name,
     )
 
 
@@ -307,8 +319,38 @@ def _perform_openai_review(
     total_cost = sum(float(call["estimated_cost_usd"]) for call in calls)
     record_usage(cost_usd=total_cost, audio_seconds=duration * len(calls), requests=len(calls))
     return semantic_text, timed_lines, {
+        "provider": "OpenAI",
         "calls": calls,
         "estimated_cost_usd": round(total_cost, 4),
+        "quality_gate": "local_acoustic_validation",
+    }
+
+
+def _perform_groq_review(
+    audio_path: Path,
+    project: dict[str, Any],
+) -> tuple[str, list[dict[str, Any]], dict[str, Any]]:
+    api_key = get_secret("groq")
+    if not api_key:
+        raise AiReviewError("Ajoutez d’abord une clé API Groq dans les réglages.")
+    language = str(project.get("language") or "fr")
+    duration = float((project.get("audio") or {}).get("duration") or 0)
+    response = _transcribe(
+        audio_path,
+        api_key=api_key,
+        model=GROQ_TRANSCRIPTION_MODEL,
+        language=language,
+        context=_transcription_context(project),
+        timed=True,
+        base_url=GROQ_BASE_URL,
+        provider_name="Groq",
+    )
+    timed_lines = timed_transcription_to_lines(response)
+    record_usage(cost_usd=0.0, audio_seconds=duration, requests=1)
+    return str(response.get("text") or "").strip(), timed_lines, {
+        "provider": "Groq",
+        "calls": [{"model": GROQ_TRANSCRIPTION_MODEL, "estimated_cost_usd": 0.0}],
+        "estimated_cost_usd": 0.0,
         "quality_gate": "local_acoustic_validation",
     }
 
@@ -320,6 +362,15 @@ def _quality_rank(report: dict[str, Any]) -> tuple[int, int]:
 def _quality_is_strictly_better(
     candidate: dict[str, Any], existing: dict[str, Any]
 ) -> bool:
+    severity = {"reliable": 0, "review": 1, "unreliable": 2}
+    existing_lines = existing.get("lines") or []
+    candidate_lines = candidate.get("lines") or []
+    if len(existing_lines) == len(candidate_lines) and existing_lines:
+        for before, after in zip(existing_lines, candidate_lines):
+            if severity.get(str(after.get("status")), 2) > severity.get(
+                str(before.get("status")), 2
+            ):
+                return False
     candidate_unreliable, candidate_review = _quality_rank(candidate)
     existing_unreliable, existing_review = _quality_rank(existing)
     candidate_total = candidate_unreliable + candidate_review
@@ -338,7 +389,11 @@ def _quality_is_strictly_better(
 
 
 def _try_timed_realign(
-    project: dict[str, Any], timed_transcription: list[dict[str, Any]]
+    project: dict[str, Any],
+    timed_transcription: list[dict[str, Any]],
+    *,
+    provider_label: str,
+    engine_slug: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     if not timed_transcription or not project.get("lyrics"):
         return project, {"attempted": False, "applied": False}
@@ -371,12 +426,13 @@ def _try_timed_realign(
     project["lyrics"] = aligned
     match = dict(project.get("lyrics_match") or {})
     match["status"] = "review" if sum(_quality_rank(candidate_quality)) else "matched"
-    match["alignment"] = {**metadata, "external_timing_provider": "OpenAI Whisper"}
+    match["alignment"] = {**metadata, "timing_provider": provider_label}
     match["quality"] = candidate_quality
     match["message"] = (
-        "Le contrôle IA a amélioré la synchronisation. Les passages restants sont signalés ci-dessous."
+        f"Le contrôle {provider_label} a amélioré la synchronisation. "
+        "Les passages restants sont signalés ci-dessous."
         if sum(_quality_rank(candidate_quality))
-        else "Le contrôle IA et l’alignement local concordent sur toutes les lignes."
+        else f"Le contrôle {provider_label} et l’alignement local concordent sur toutes les lignes."
     )
     project["lyrics_match"] = match
     project.pop("timing_validation", None)
@@ -385,7 +441,7 @@ def _try_timed_realign(
     ]
     if unresolved:
         project["lyrics_alignment_review"] = {
-            "engine": "global-ctc-openai",
+            "engine": f"global-ctc-{engine_slug}",
             "matched_lines": len(aligned) - len(unresolved),
             "total_lines": len(aligned),
             "unmatched_lines": unresolved,
@@ -402,11 +458,43 @@ def _try_timed_realign(
 
 def automatic_review_available() -> bool:
     settings = load_settings()
-    return bool(settings["enabled"] and settings["automatic"] and get_secret("openai"))
+    source_available = bool(
+        settings.get("local_qwen_enabled")
+        or (
+            settings.get("external_review_enabled")
+            and (get_secret("groq") or get_secret("openai"))
+        )
+    )
+    return bool(settings["enabled"] and settings["automatic"] and source_available)
+
+
+def _quality_report(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    quality = analyze_alignment_quality(lines)
+    reports: list[dict[str, Any]] = []
+    for item in quality.get("lines") or []:
+        status = str(item.get("status") or "review")
+        reports.append({
+            "index": int(item.get("index") or 0),
+            "line_number": int(item.get("index") or 0) + 1,
+            "text": str(item.get("text") or ""),
+            "similarity": 1.0 if status == "reliable" else 0.5 if status == "review" else 0.0,
+            "status": "confirmed" if status == "reliable" else "review" if status == "review" else "missing",
+        })
+    return {
+        "global_similarity": round(
+            sum(item["similarity"] for item in reports) / max(1, len(reports)), 3
+        ),
+        "confirmed_lines": sum(item["status"] == "confirmed" for item in reports),
+        "review_lines": sum(item["status"] == "review" for item in reports),
+        "missing_lines": sum(item["status"] == "missing" for item in reports),
+        "line_count": len(reports),
+        "issues": [item for item in reports if item["status"] != "confirmed"],
+    }
 
 
 def run_ai_review(project_id: str) -> None:
     project = read_project(project_id)
+    settings = load_settings()
     folder = project_dir(project_id)
     files = project.get("files") or {}
     vocals_name = str(files.get("vocals") or "")
@@ -421,52 +509,159 @@ def run_ai_review(project_id: str) -> None:
     temporary_audio = folder / "_ai-review.mp3"
     try:
         if not vocals or not vocals.exists():
-            raise AiReviewError("La voix isolée n’est pas disponible pour le contrôle OpenAI.")
-        project["ai_review"]["message"] = "Double écoute de la voix isolée par OpenAI"
-        write_project(project)
-        _compress_vocals(vocals, temporary_audio)
-        semantic_text, timed_transcription, usage = _perform_openai_review(
-            temporary_audio, project
-        )
+            raise AiReviewError("La voix isolée n’est pas disponible pour le contrôle qualité.")
+        if not project.get("lyrics"):
+            raise AiReviewError("Aucune parole exacte n’est disponible pour le contrôle qualité.")
 
-        project["_ai_transcript_text"] = semantic_text
-        if timed_transcription:
-            project["_ai_timed_transcription"] = timed_transcription
-            project["ai_review"]["message"] = "Comparaison des deux pistes de synchronisation"
+        attempts: list[dict[str, Any]] = []
+        errors: list[str] = []
+        providers: list[str] = []
+        usable_evidence = False
+        semantic_text = ""
+        usage: dict[str, Any] = {"calls": [], "estimated_cost_usd": 0.0}
+
+        def update_progress(message: str) -> None:
+            project["ai_review"]["message"] = message
             write_project(project)
-            project, realignment = _try_timed_realign(project, timed_transcription)
-        else:
-            realignment = {"attempted": False, "applied": False}
 
-        report = audit_transcript(project.get("lyrics") or [], semantic_text)
+        if settings.get("local_qwen_enabled"):
+            try:
+                from .qwen_alignment import align_trusted_lyrics
+
+                qwen_timing, qwen_metadata = align_trusted_lyrics(
+                    vocals,
+                    project.get("lyrics") or [],
+                    str(project.get("language") or "fr"),
+                    float((project.get("audio") or {}).get("duration") or 0),
+                    progress=update_progress,
+                )
+                if qwen_timing:
+                    usable_evidence = True
+                    providers.append("Qwen local")
+                    project["_qwen_timed_alignment"] = qwen_timing
+                    update_progress("Validation acoustique de l’alignement Qwen")
+                    project, result = _try_timed_realign(
+                        project,
+                        qwen_timing,
+                        provider_label="Qwen local",
+                        engine_slug="qwen",
+                    )
+                else:
+                    result = {"attempted": False, "applied": False}
+                attempts.append({"provider": "Qwen local", **qwen_metadata, **result})
+            except Exception as exc:
+                errors.append(f"Qwen local : {exc}")
+                attempts.append({
+                    "provider": "Qwen local",
+                    "attempted": True,
+                    "applied": False,
+                    "error": str(exc),
+                })
+
+        external_provider = ""
+        if settings.get("external_review_enabled"):
+            external_provider = (
+                "groq" if get_secret("groq") else "openai" if get_secret("openai") else ""
+            )
+        if external_provider:
+            external_name = "Groq" if external_provider == "groq" else "OpenAI"
+            try:
+                update_progress(f"Seconde écoute de la voix isolée par {external_name}")
+                _compress_vocals(vocals, temporary_audio)
+                if external_provider == "groq":
+                    semantic_text, timed_transcription, usage = _perform_groq_review(
+                        temporary_audio, project
+                    )
+                    timestamp_model = GROQ_TRANSCRIPTION_MODEL
+                else:
+                    semantic_text, timed_transcription, usage = _perform_openai_review(
+                        temporary_audio, project
+                    )
+                    timestamp_model = "whisper-1"
+                providers.append(external_name)
+                usable_evidence = usable_evidence or bool(semantic_text or timed_transcription)
+                project["_ai_transcript_text"] = semantic_text
+                if timed_transcription:
+                    project["_ai_timed_transcription"] = timed_transcription
+                    update_progress(f"Validation acoustique des repères {external_name}")
+                    project, result = _try_timed_realign(
+                        project,
+                        timed_transcription,
+                        provider_label=external_name,
+                        engine_slug=external_provider,
+                    )
+                else:
+                    result = {"attempted": False, "applied": False}
+                attempts.append({"provider": external_name, **result})
+            except Exception as exc:
+                errors.append(f"{external_name} : {exc}")
+                attempts.append({
+                    "provider": external_name,
+                    "attempted": True,
+                    "applied": False,
+                    "error": str(exc),
+                })
+                timestamp_model = ""
+        else:
+            timestamp_model = "qwen3-forced-aligner-0.6b"
+
+        if not usable_evidence:
+            detail = " ".join(errors) or "Aucun moteur de contrôle n’est disponible."
+            raise AiReviewError(detail)
+
+        report = (
+            audit_transcript(project.get("lyrics") or [], semantic_text)
+            if semantic_text
+            else _quality_report(project.get("lyrics") or [])
+        )
+        external_audio = bool(semantic_text)
         validation: dict[str, Any] = {
-            "provider": "Validation acoustique locale",
+            "provider": "Validation acoustique locale stricte",
             "summary": (
-                "La transcription OpenAI et ses timestamps ont été comparés aux paroles, "
-                "puis toute nouvelle synchronisation a été contrôlée localement."
+                "Une écoute indépendante et les nouveaux timestamps ont été comparés aux paroles, "
+                "puis chaque recalage a été validé par les pistes locales."
+                if external_audio
+                else "Qwen a recalé localement les paroles exactes, puis les pistes vocales et source "
+                "ont validé chaque amélioration."
             ),
             "priority_lines": [item["line_number"] for item in report["issues"][:20]],
             "audio_review": True,
         }
 
         issue_ratio = (report["review_lines"] + report["missing_lines"]) / max(1, report["line_count"])
-        status = "confirmed" if report["global_similarity"] >= 0.78 and issue_ratio <= 0.15 else "attention"
+        quality = analyze_alignment_quality(project.get("lyrics") or [])
+        timing_severe = int(quality.get("unreliable_count") or 0)
+        if external_audio:
+            confirmed = report["global_similarity"] >= 0.78 and issue_ratio <= 0.15 and timing_severe == 0
+        else:
+            confirmed = timing_severe == 0 and issue_ratio <= 0.15
+        status = "confirmed" if confirmed else "attention"
+        applied = any(bool(item.get("applied")) for item in attempts)
+        attempted = any(bool(item.get("attempted")) for item in attempts)
+        realignment = {"attempted": attempted, "applied": applied, "attempts": attempts}
         message = (
-            "Le contrôle externe concorde avec les paroles et les repères locaux."
+            "Les contrôles concordent avec les paroles et les repères locaux."
             if status == "confirmed"
-            else "Le contrôle IA a isolé les passages qui méritent encore une écoute."
+            else "Le contrôle a isolé les passages qui méritent encore une écoute."
         )
+        if errors:
+            message += " Un contrôle secondaire n’a pas abouti, sans dégrader le projet."
         project["ai_review"] = {
             "status": status,
             "message": message,
-            "acoustic_provider": "OpenAI",
-            "acoustic_model": OPENAI_TRANSCRIPTION_MODEL,
-            "timestamp_model": "whisper-1",
-            "independent_audio": True,
+            "acoustic_provider": " + ".join(providers),
+            "acoustic_model": (
+                GROQ_TRANSCRIPTION_MODEL
+                if "Groq" in providers
+                else OPENAI_TRANSCRIPTION_MODEL if "OpenAI" in providers else "Qwen3 ForcedAligner 0.6B"
+            ),
+            "timestamp_model": timestamp_model,
+            "independent_audio": external_audio,
             "validation": validation,
             "report": report,
             "realignment": realignment,
             "usage": usage,
+            "warnings": errors,
             "completed_at": datetime.now(UTC).isoformat(),
         }
         if realignment.get("applied"):
@@ -496,6 +691,18 @@ def run_ai_review(project_id: str) -> None:
 
 
 def test_provider_connection(provider: str) -> dict[str, Any]:
+    if provider == "groq":
+        key = get_secret("groq")
+        if not key:
+            raise AiReviewError("Ajoutez d’abord une clé Groq.")
+        _http_json(
+            f"{GROQ_BASE_URL}/models",
+            method="GET",
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=30,
+            provider_name="Groq",
+        )
+        return {"ok": True, "provider": "Groq"}
     if provider == "openai":
         key = get_secret("openai")
         if not key:
@@ -505,6 +712,7 @@ def test_provider_connection(provider: str) -> dict[str, Any]:
             method="GET",
             headers={"Authorization": f"Bearer {key}"},
             timeout=30,
+            provider_name="OpenAI",
         )
         return {"ok": True, "provider": "OpenAI"}
     raise AiReviewError("Fournisseur inconnu.")

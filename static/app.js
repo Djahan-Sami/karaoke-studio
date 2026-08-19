@@ -125,18 +125,29 @@ async function api(url, options = {}) {
 
 function renderAiPrivacy() {
   const settings = state.aiSettings;
-  const externalAudio = settings?.enabled;
+  const externalProvider = settings?.keys?.groq ? 'Groq' : settings?.keys?.openai ? 'OpenAI' : '';
+  const externalAudio = settings?.enabled && settings?.external_review_enabled && externalProvider;
   $('#privacyNote').textContent = externalAudio
-    ? '⌘ Traitement local, sauf le contrôle OpenAI : la voix isolée est envoyée à OpenAI'
+    ? `⌘ Traitement local, sauf le contrôle qualité : la voix isolée est envoyée à ${externalProvider}`
     : '⌘ Traitement local — votre musique ne quitte pas cet ordinateur';
 }
 
 function fillAiSettingsForm(settings) {
   $('#aiEnabledInput').checked = Boolean(settings.enabled);
   $('#aiAutomaticInput').checked = Boolean(settings.automatic);
+  $('#externalReviewEnabledInput').checked = Boolean(settings.external_review_enabled);
+  $('#qwenEnabledInput').checked = Boolean(settings.local_qwen_enabled);
   $('#aiBudgetInput').value = Number(settings.monthly_budget_usd || 5);
+  $('#groqKeyState').textContent = settings.keys?.groq ? '· clé enregistrée' : '· aucune clé';
   $('#openAiKeyState').textContent = settings.keys?.openai ? '· clé enregistrée' : '· aucune clé';
+  $('#groqKeyInput').value = '';
   $('#openAiKeyInput').value = '';
+  const qwen = settings.qwen || {};
+  $('#qwenLocalState').textContent = qwen.model_cached
+    ? 'Modèle local prêt — aucun téléchargement nécessaire.'
+    : qwen.runtime_available
+      ? 'Composant prêt — environ 1,9 Go seront téléchargés au premier contrôle.'
+      : 'Le composant sera installé au prochain lancement de l’application.';
   const used = Number(settings.usage?.estimated_cost_usd || 0);
   $('#aiUsageStatus').textContent = `${used.toFixed(3)} $ estimé ce mois-ci sur ${Number(settings.monthly_budget_usd || 5).toFixed(2)} $.`;
 }
@@ -158,7 +169,10 @@ function readAiSettingsForm() {
   return {
     enabled: $('#aiEnabledInput').checked,
     automatic: $('#aiAutomaticInput').checked,
+    external_review_enabled: $('#externalReviewEnabledInput').checked,
+    local_qwen_enabled: $('#qwenEnabledInput').checked,
     monthly_budget_usd: Number($('#aiBudgetInput').value || 5),
+    groq_api_key: $('#groqKeyInput').value.trim(),
     openai_api_key: $('#openAiKeyInput').value.trim(),
   };
 }
@@ -190,7 +204,7 @@ $('#aiSettingsForm').addEventListener('submit', async event => {
   button.disabled = true;
   try {
     await saveAiSettings(true);
-    toast('Réglages du contrôle OpenAI enregistrés.');
+    toast('Réglages du contrôle qualité enregistrés.');
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; }
 });
@@ -568,9 +582,12 @@ function renderAiReview(project) {
   } else if (review.status === 'attention') {
     status.textContent = review.message || 'Certains passages méritent encore une écoute.';
   } else {
+    const configured = Boolean(settings?.local_qwen_enabled || settings?.keys?.groq || settings?.keys?.openai);
     status.textContent = enabled
-      ? 'Prêt — le contrôle compare une seconde écoute avec les repères locaux.'
-      : 'Facultatif — ajoutez votre clé OpenAI pour obtenir une seconde mesure audio.';
+      ? configured
+        ? 'Prêt — les nouveaux repères seront acceptés uniquement s’ils améliorent le résultat.'
+        : 'Activez Qwen local ou ajoutez une clé Groq/OpenAI.'
+      : 'Facultatif — activez le recalage local gratuit dans les réglages.';
   }
 
   const report = review.report;
@@ -580,14 +597,14 @@ function renderAiReview(project) {
   }
   const cost = Number(review.usage?.estimated_cost_usd || 0);
   const realignment = review.realignment?.applied ? 'Améliorés' : review.realignment?.attempted ? 'Conservés' : 'Non modifiés';
-  const external = review.independent_audio ? review.acoustic_provider : 'Aucune écoute externe';
+  const provider = review.acoustic_provider || 'Contrôle local';
   const summary = review.validation?.summary || '';
   details.classList.remove('hidden');
   details.innerHTML = `
     <span><b>${report.confirmed_lines}/${report.line_count}</b><small>lignes reconnues</small></span>
     <span><b>${realignment}</b><small>timings</small></span>
     <span><b>${cost ? `${cost.toFixed(3)} $` : '0 $'}</b><small>coût estimé</small></span>
-    <div class="ai-review-summary">${escapeHtml(external)}. ${escapeHtml(summary)}</div>`;
+    <div class="ai-review-summary">${escapeHtml(provider)}. ${escapeHtml(summary)}</div>`;
 }
 
 $('#runAiReviewButton').addEventListener('click', async () => {
@@ -599,10 +616,10 @@ $('#runAiReviewButton').addEventListener('click', async () => {
   button.disabled = true;
   try {
     await api(`/api/projects/${state.project.id}/ai-review`, { method: 'POST' });
-    state.project.ai_review = { status: 'queued', message: 'Contrôle OpenAI ajouté à la file' };
+    state.project.ai_review = { status: 'queued', message: 'Contrôle qualité ajouté à la file' };
     renderAiReview(state.project);
     startPolling();
-    toast('Contrôle OpenAI lancé. Vous pouvez suivre son avancement ici.');
+    toast('Contrôle qualité lancé. Vous pouvez suivre son avancement ici.');
   } catch (error) {
     button.disabled = false;
     toast(error.message);

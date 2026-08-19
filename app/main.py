@@ -83,7 +83,11 @@ class LyricsMatchPayload(BaseModel):
 class AiSettingsPayload(BaseModel):
     enabled: bool = False
     automatic: bool = True
+    local_qwen_enabled: bool = True
+    external_review_enabled: bool = True
     monthly_budget_usd: float = 5.0
+    groq_api_key: str = ""
+    clear_groq_key: bool = False
     openai_api_key: str = ""
     clear_openai_key: bool = False
 
@@ -143,9 +147,15 @@ def update_ai_settings(payload: AiSettingsPayload) -> dict:
 
     try:
         save_settings(payload.model_dump(exclude={
+            "groq_api_key",
+            "clear_groq_key",
             "openai_api_key",
             "clear_openai_key",
         }))
+        if payload.clear_groq_key:
+            set_secret("groq", "")
+        elif payload.groq_api_key.strip():
+            set_secret("groq", payload.groq_api_key)
         if payload.clear_openai_key:
             set_secret("openai", "")
         elif payload.openai_api_key.strip():

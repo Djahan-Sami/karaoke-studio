@@ -51,6 +51,37 @@ def test_gpt_transcribe_receives_language_and_spelling_context(monkeypatch, tmp_
     assert "Titre et vocabulaire" in captured["body"]
 
 
+def test_groq_transcription_uses_compatible_endpoint_and_word_timestamps(monkeypatch, tmp_path):
+    audio = tmp_path / "voice.mp3"
+    audio.write_bytes(b"test-audio")
+    captured = {}
+
+    def fake_http(url, **kwargs):
+        captured["url"] = url
+        captured["body"] = kwargs["body"].decode("utf-8", errors="replace")
+        captured["provider_name"] = kwargs["provider_name"]
+        return {"text": "bonjour"}
+
+    monkeypatch.setattr(ai_review, "_http_json", fake_http)
+    result = ai_review._transcribe(
+        audio,
+        api_key="gsk-test",
+        model="whisper-large-v3",
+        language="fr",
+        context="Titre et vocabulaire",
+        timed=True,
+        base_url=ai_review.GROQ_BASE_URL,
+        provider_name="Groq",
+    )
+
+    assert result == {"text": "bonjour"}
+    assert captured["url"].startswith(ai_review.GROQ_BASE_URL)
+    assert captured["provider_name"] == "Groq"
+    assert 'name="language"' in captured["body"]
+    assert 'name="languages[]"' not in captured["body"]
+    assert captured["body"].count('name="timestamp_granularities[]"') == 2
+
+
 def test_audit_transcript_matches_accents_and_flags_missing_lines():
     lines = [
         {"text": "J’adore ton look et tes yeux"},
@@ -126,3 +157,30 @@ def test_ai_timing_review_never_increases_total_uncertainty():
         {"unreliable_count": 0, "review_count": 5}, existing
     )
     assert not _quality_is_strictly_better(existing, existing)
+
+
+def test_ai_timing_review_never_degrades_an_individual_reliable_line():
+    existing = {
+        "unreliable_count": 1,
+        "review_count": 0,
+        "lines": [{"status": "reliable"}, {"status": "unreliable"}],
+    }
+    candidate = {
+        "unreliable_count": 0,
+        "review_count": 1,
+        "lines": [{"status": "review"}, {"status": "reliable"}],
+    }
+
+    assert not _quality_is_strictly_better(candidate, existing)
+
+
+def test_external_key_is_not_used_when_online_listening_is_disabled(monkeypatch):
+    monkeypatch.setattr(ai_review, "load_settings", lambda: {
+        "enabled": True,
+        "automatic": True,
+        "local_qwen_enabled": False,
+        "external_review_enabled": False,
+    })
+    monkeypatch.setattr(ai_review, "get_secret", lambda _provider: "stored-key")
+
+    assert ai_review.automatic_review_available() is False

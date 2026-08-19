@@ -11,9 +11,15 @@ def _redirect_settings(monkeypatch, tmp_path):
     monkeypatch.setattr(ai_settings, "USAGE_FILE", tmp_path / "ai-usage.json")
     for variable in ai_settings._SECRET_ENV.values():
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(ai_settings, "_protect_secret", lambda value: f"encrypted:{value}")
+    monkeypatch.setattr(
+        ai_settings,
+        "_unprotect_secret",
+        lambda value: value.removeprefix("encrypted:"),
+    )
 
 
-def test_ai_settings_api_exposes_only_the_openai_quality_pipeline(monkeypatch, tmp_path):
+def test_ai_settings_api_defaults_to_the_local_quality_pipeline(monkeypatch, tmp_path):
     _redirect_settings(monkeypatch, tmp_path)
     client = TestClient(app)
 
@@ -25,10 +31,29 @@ def test_ai_settings_api_exposes_only_the_openai_quality_pipeline(monkeypatch, t
 
     assert response.status_code == 200
     assert response.json()["enabled"] is True
-    assert response.json()["provider"] == "openai"
-    assert response.json()["speech_model"] == "gpt-transcribe"
-    assert response.json()["timestamp_model"] == "whisper-1"
-    assert response.json()["keys"] == {"openai": False}
+    assert response.json()["local_qwen_enabled"] is True
+    assert response.json()["provider"] == "qwen_local"
+    assert response.json()["speech_model"] == "qwen3-forced-aligner-0.6b"
+    assert response.json()["timestamp_model"] == "qwen3-forced-aligner-0.6b"
+    assert response.json()["keys"] == {"groq": False, "openai": False}
+    assert response.json()["capabilities"]["qwen_local"]["timed_support"] is True
+
+
+def test_ai_settings_api_prefers_groq_when_its_key_is_saved(monkeypatch, tmp_path):
+    _redirect_settings(monkeypatch, tmp_path)
+    client = TestClient(app)
+
+    response = client.put("/api/ai/settings", json={
+        "enabled": True,
+        "local_qwen_enabled": True,
+        "groq_api_key": "gsk-test-secret",
+    })
+
+    assert response.status_code == 200
+    assert response.json()["provider"] == "groq"
+    assert response.json()["speech_model"] == "whisper-large-v3"
+    assert response.json()["keys"] == {"groq": True, "openai": False}
+    assert "gsk-test-secret" not in response.text
 
 
 def test_app_shell_is_never_served_from_an_old_project_cache():
