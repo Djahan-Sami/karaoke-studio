@@ -31,6 +31,11 @@ def _review_guidance(issues: list[str], status: str) -> tuple[str, str]:
             "Repère acoustique à confirmer",
             "Écoutez le passage : le mix et la voix isolée n’ont pas confirmé exactement le même repère.",
         )
+    if "Courte répétition" in joined or "Phrase répétée" in joined:
+        return (
+            "Répétition synchronisée automatiquement",
+            "Écoutez cette occurrence : elle a été replacée grâce aux refrains voisins et aux mots entendus.",
+        )
     if "Signal acoustique faible" in joined:
         return (
             "Voix difficile à distinguer",

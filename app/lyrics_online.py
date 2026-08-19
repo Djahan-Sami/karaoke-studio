@@ -813,6 +813,8 @@ def improve_lyrics(project: dict[str, Any], supplied_text: str | None = None) ->
                 "total_lines": len(matched),
                 "unmatched_lines": [matched[index]["text"] for index in unresolved],
             }
+        else:
+            project.pop("lyrics_alignment_review", None)
 
         for line, report in zip(global_lines, quality["lines"], strict=True):
             if report["status"] != "reliable":

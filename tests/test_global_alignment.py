@@ -4,6 +4,8 @@ from app.global_alignment import (
     _place_unresolved_runs,
     _split_context_candidates,
     _tighten_aligned_word_boundaries,
+    add_repeated_line_transcription_candidates,
+    add_short_repetition_transcription_candidates,
     add_transcription_hints,
     rescue_candidates_between_anchors,
     select_monotonic_candidates,
@@ -48,6 +50,25 @@ def test_global_selection_rejects_overlapping_lines() -> None:
     selected = select_monotonic_candidates([[first], [overlapping], [following]])
     assert not (selected[0] is not None and selected[1] is not None)
     assert selected[2] == following
+
+
+def test_global_selection_uses_the_natural_final_word_end_for_ordering() -> None:
+    first = {
+        "start": 1.0,
+        "end": 5.0,
+        "score": 0.8,
+        "words": [
+            {"text": "premier", "start": 1.0, "end": 1.4},
+            {"text": "mot", "start": 1.5, "end": 5.0},
+        ],
+    }
+    following = {
+        "start": 2.5,
+        "end": 3.2,
+        "score": 0.8,
+        "words": [{"text": "suite", "start": 2.5, "end": 3.2}],
+    }
+    assert select_monotonic_candidates([[first], [following]]) == [first, following]
 
 
 def test_unresolved_line_never_keeps_a_stale_out_of_order_timing() -> None:
@@ -145,6 +166,76 @@ def test_transcription_is_only_used_as_a_candidate_hint() -> None:
     assert lines[0]["text"] == "Bonjour le monde"
 
 
+def test_exact_asr_onsets_are_added_for_a_short_repeated_outro() -> None:
+    candidates = [[], [], []]
+    lines = [
+        {"text": "Oh Madeleine", "section_index": 7, "section_repeat": 1}
+        for _ in range(3)
+    ]
+    heard = []
+    for start in (10.0, 15.0, 21.0):
+        heard.extend([
+            {"text": "Oh", "start": start, "end": start + 0.2, "score": 0.7},
+            {"text": "Madeleine", "start": start + 0.3, "end": start + 2.5, "score": 0.6},
+        ])
+    supplemented = add_short_repetition_transcription_candidates(
+        candidates,
+        lines,
+        [{"start": 10.0, "end": 24.0, "words": heard}],
+    )
+    assert supplemented == [0, 1, 2]
+    assert [candidate["start"] for candidate in candidates[0]] == [10.0, 15.0, 21.0]
+    assert candidates[0][-1]["end"] < 23.0
+
+
+def test_strict_fuzzy_asr_candidate_can_rescue_a_repeated_refrain_line() -> None:
+    candidates = [[], []]
+    lines = [
+        {"text": "Oh Madeleine qui adorait", "section_index": 2},
+        {"text": "Oh Madeleine qui adorait", "section_index": 4},
+    ]
+    heard = [
+        {"text": "Oh", "start": 12.0, "end": 12.1, "score": 0.7},
+        {"text": "Madeleine", "start": 12.2, "end": 12.9, "score": 0.7},
+        {"text": "qui", "start": 13.0, "end": 13.2, "score": 0.7},
+        {"text": "adoré", "start": 13.3, "end": 14.0, "score": 0.7},
+    ]
+    supplemented = add_repeated_line_transcription_candidates(
+        candidates,
+        lines,
+        [{"start": 12.0, "end": 14.0, "words": heard}],
+        [1],
+    )
+    assert supplemented == [1]
+    assert candidates[1][0]["source"] == "repeated-line-asr"
+    assert candidates[1][0]["transcription_hint"] > 0.9
+
+
+def test_fuzzy_repeated_line_can_split_one_heard_word_into_two_written_words() -> None:
+    candidates = [[], []]
+    lines = [
+        {"text": "Oh Madeleine qui aimait tant"},
+        {"text": "Oh Madeleine qui aimait tant"},
+    ]
+    heard = [
+        {"text": "Oh", "start": 20.0, "end": 20.1, "score": 0.7},
+        {"text": "Madeleine", "start": 20.2, "end": 20.9, "score": 0.7},
+        {"text": "qui", "start": 21.0, "end": 21.2, "score": 0.7},
+        {"text": "émettant", "start": 21.3, "end": 22.5, "score": 0.7},
+    ]
+    supplemented = add_repeated_line_transcription_candidates(
+        candidates,
+        lines,
+        [{"start": 20.0, "end": 22.5, "words": heard}],
+        [0],
+    )
+    assert supplemented == [0]
+    assert [word["text"] for word in candidates[0][0]["words"]] == [
+        "Oh", "Madeleine", "qui", "aimait", "tant",
+    ]
+    assert candidates[0][0]["transcription_hint"] > 0.84
+
+
 def test_local_pass_rescues_safe_candidates_between_fixed_anchors() -> None:
     first = _candidate(10.0)
     last = _candidate(20.0)
@@ -198,6 +289,32 @@ def test_local_pass_rejects_weak_single_view_candidate() -> None:
     assert indexes == []
 
 
+def test_local_repeated_asr_rescue_trims_only_a_small_final_overlap() -> None:
+    first = _candidate(10.0)
+    last = _candidate(20.0)
+    repeated_asr = {
+        "start": 15.0,
+        "end": 20.2,
+        "score": 0.46,
+        "transcription_hint": 0.92,
+        "source": "repeated-line-asr",
+        "agreement": None,
+        "words": [
+            {"text": "Oh", "start": 15.0, "end": 15.2},
+            {"text": "Madeleine", "start": 15.3, "end": 16.0},
+            {"text": "qui", "start": 16.1, "end": 16.3},
+            {"text": "adorait", "start": 19.9, "end": 20.2},
+        ],
+    }
+    selected, indexes = rescue_candidates_between_anchors(
+        [first, None, last],
+        [[first], [repeated_asr], [last]],
+        [{"text": "avant"}, {"text": "refrain"}, {"text": "après"}],
+    )
+    assert indexes == [1]
+    assert selected[1]["end"] == 19.97
+
+
 def test_context_groups_never_cross_section_occurrences() -> None:
     groups = _context_groups([
         {"section_index": 1, "section_repeat": 1},
@@ -227,3 +344,19 @@ def test_context_candidate_is_split_back_into_its_original_lines() -> None:
     )
     assert [candidate["start"] for candidate in (split[0][0], split[1][0])] == [1.0, 2.1]
     assert all(candidate["context_span"] == 2 for candidates in split for candidate in candidates)
+
+
+def test_long_context_rejects_a_chorus_stitched_across_distant_occurrences() -> None:
+    texts = ["Une ligne", "Deux lignes", "Trois lignes", "Quatre lignes"]
+    words = []
+    for index, text in enumerate(texts):
+        for offset, word in enumerate(text.split()):
+            start = index * 30 + offset * 0.2
+            words.append({"text": word, "start": start, "end": start + 0.1, "score": 0.8})
+    split = _split_context_candidates(texts, [{
+        "start": words[0]["start"],
+        "end": words[-1]["end"],
+        "score": 0.8,
+        "words": words,
+    }])
+    assert split == [[], [], [], []]

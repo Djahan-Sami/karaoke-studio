@@ -316,6 +316,7 @@ def test_global_alignment_applies_complete_result(monkeypatch) -> None:
         "files": {"vocals": "vocals.wav", "source": "source.wav"},
         "lyrics": original,
         "lyrics_transcribed": original,
+        "lyrics_alignment_review": {"unmatched_lines": ["Ancien signalement"]},
     }
     monkeypatch.setattr(
         "app.global_alignment.global_force_align_lyrics",
@@ -332,6 +333,7 @@ def test_global_alignment_applies_complete_result(monkeypatch) -> None:
     assert improved["lyrics_match"]["status"] == "matched"
     assert improved["lyrics_match"]["applied"] is True
     assert improved["lyrics_match"]["provider"] == "Texte fourni"
+    assert "lyrics_alignment_review" not in improved
 
 
 def test_fallback_sources_target_the_song() -> None:

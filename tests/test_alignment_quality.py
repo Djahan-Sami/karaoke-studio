@@ -119,3 +119,23 @@ def test_review_item_explains_problem_and_expected_action() -> None:
     assert "placez le début et la fin" in item["action"]
     assert item["section"] == "Refrain"
     assert item["section_repeat"] == 2
+
+
+def test_review_item_explains_an_automatic_repetition_timing() -> None:
+    project = {
+        "lyrics_match": {"status": "review"},
+        "lyrics": [{
+            "text": "Oh Madeleine",
+            "start": 10.0,
+            "end": 11.0,
+            "words": [
+                {"text": "Oh", "start": 10.0, "end": 10.2, "score": 0.45},
+                {"text": "Madeleine", "start": 10.3, "end": 11.0, "score": 0.45},
+            ],
+            "timing_status": "review",
+            "timing_issues": ["Courte répétition repérée exactement par Whisper, à écouter"],
+        }],
+    }
+    item = export_quality(project)["review_items"][0]
+    assert item["reason"] == "Répétition synchronisée automatiquement"
+    assert "refrains voisins" in item["action"]
