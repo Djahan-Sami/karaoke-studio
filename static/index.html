@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Karaoké Studio</title>
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=18">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -187,75 +187,102 @@
         </section>
 
         <section class="editor-panel panel">
-          <div class="panel-heading"><span>Paroles & synchronisation</span><small id="lineCount">0 ligne</small></div>
-          <div class="lyrics-match-tools">
+          <div class="panel-heading"><span>Paroles</span><small id="lineCount">0 ligne</small></div>
+          <div class="manual-tools-bar">
             <div>
-              <strong>Trouver et synchroniser les paroles</strong>
-              <small id="lyricsMatchStatus">LRCLIB est prioritaire, puis Genius et Paroles.net.</small>
+              <strong>Corrections manuelles</strong>
+              <small>À ouvrir seulement si quelque chose vous gêne dans l’aperçu.</small>
             </div>
-            <button id="onlineLyricsButton" class="mini-button">Trouver et synchroniser</button>
+            <div class="manual-tools-actions">
+              <button id="showLyricsToolsButton" class="mini-button" type="button">Modifier les paroles</button>
+              <button id="showTimingToolsButton" class="mini-button" type="button">Afficher les timings</button>
+            </div>
           </div>
-          <div id="alignmentProgress" class="alignment-progress hidden" role="status" aria-live="polite">
-            <span class="alignment-spinner" aria-hidden="true"></span>
-            <div><strong id="alignmentProgressTitle">Synchronisation en cours</strong><small id="alignmentProgressTime">00:00 écoulée</small></div>
-          </div>
-          <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
-          <div id="aiReviewBox" class="ai-review-box">
-            <div class="ai-review-heading">
+
+          <div id="correctionToolsPanel" class="correction-tools-panel hidden">
+            <div class="correction-tools-heading">
               <div>
-                <strong>Vérification automatique des timings</strong>
-                <small id="aiReviewStatus">L’application indique ici les moteurs réellement utilisés sur ce projet.</small>
+                <strong id="correctionToolsTitle">Modifier les paroles</strong>
+                <small id="correctionToolsHint">Les timings restent masqués.</small>
               </div>
-              <button id="runAiReviewButton" class="mini-button" type="button">Contrôler maintenant</button>
+              <button id="hideCorrectionToolsButton" class="ghost-button compact-button" type="button">Masquer</button>
             </div>
-            <div id="aiReviewDetails" class="ai-review-details hidden"></div>
-          </div>
-          <button id="pasteMatchButton" class="remix-callout" aria-controls="pasteMatchBox" aria-expanded="false">
-            <span class="remix-callout-icon" aria-hidden="true">↻</span>
-            <span><strong>Les paroles trouvées ne sont pas les bonnes ?</strong><small>Collez le texte exact de cette version, puis l’application le synchronisera avec l’audio.</small></span>
-            <span class="remix-callout-action">Coller les paroles →</span>
-          </button>
-          <div id="timingReviewBox" class="timing-review-box hidden">
-            <div class="timing-review-heading">
-              <strong id="timingReviewTitle">Vérification ciblée des timings</strong>
-              <div id="timingReviewBadges"></div>
+
+            <div id="lyricsToolsSection">
+              <div class="lyrics-match-tools">
+                <div>
+                  <strong>Rechercher une autre version des paroles</strong>
+                  <small id="lyricsMatchStatus">LRCLIB est prioritaire, puis Genius et Paroles.net.</small>
+                </div>
+                <button id="onlineLyricsButton" class="mini-button">Rechercher à nouveau</button>
+              </div>
+              <div id="alignmentProgress" class="alignment-progress hidden" role="status" aria-live="polite">
+                <span class="alignment-spinner" aria-hidden="true"></span>
+                <div><strong id="alignmentProgressTitle">Synchronisation en cours</strong><small id="alignmentProgressTime">00:00 écoulée</small></div>
+              </div>
+              <div id="lyricsSourceLinks" class="lyrics-source-links hidden"></div>
+              <button id="pasteMatchButton" class="remix-callout" aria-controls="pasteMatchBox" aria-expanded="false">
+                <span class="remix-callout-icon" aria-hidden="true">↻</span>
+                <span><strong>Utiliser votre propre texte</strong><small>Utile pour un remix, une version live ou des paroles différentes.</small></span>
+                <span class="remix-callout-action">Coller les paroles →</span>
+              </button>
+              <div id="pasteMatchBox" class="paste-match-box hidden">
+                <div class="paste-match-intro">
+                  <strong>Adapter les paroles à cette version</strong>
+                  <p>Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
+                  <small>Les indications « x2 » et « bis » sont développées automatiquement. Retirez seulement les passages réellement absents.</small>
+                </div>
+                <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
+                <div class="paste-match-actions">
+                  <button id="cancelMatchButton" class="ghost-button">Annuler</button>
+                  <button id="applyMatchButton" class="secondary-button">Utiliser et synchroniser</button>
+                </div>
+              </div>
             </div>
-            <p id="timingReviewSummary"></p>
-            <div class="timing-review-legend">
-              <span><i class="unreliable"></i>À corriger : l’export reste bloqué</span>
-              <span><i class="review"></i>À écouter : le repère est plausible</span>
+
+            <div id="timingToolsSection" class="hidden">
+              <div id="aiReviewBox" class="ai-review-box">
+                <div class="ai-review-heading">
+                  <div>
+                    <strong>Vérification automatique</strong>
+                    <small id="aiReviewStatus">L’application indique ici les moteurs réellement utilisés sur ce projet.</small>
+                  </div>
+                  <button id="runAiReviewButton" class="mini-button" type="button">Contrôler maintenant</button>
+                </div>
+                <div id="aiReviewDetails" class="ai-review-details hidden"></div>
+              </div>
+              <div id="timingReviewBox" class="timing-review-box hidden">
+                <div class="timing-review-heading">
+                  <strong id="timingReviewTitle">Vérification ciblée des timings</strong>
+                  <div id="timingReviewBadges"></div>
+                </div>
+                <p id="timingReviewSummary"></p>
+                <div class="timing-review-legend">
+                  <span><i class="unreliable"></i>À corriger : l’export reste bloqué</span>
+                  <span><i class="review"></i>À écouter : le repère est plausible</span>
+                </div>
+                <ul id="timingReviewLines"></ul>
+                <small class="timing-review-help">Cliquez sur un passage pour l’écouter deux secondes avant son début.</small>
+                <div class="timing-review-actions">
+                  <button id="reviewLyricsButton" class="secondary-button">Remplacer les paroles</button>
+                  <button id="validateTimingsButton" class="ghost-button">J’ai écouté et tout est correct</button>
+                </div>
+              </div>
             </div>
-            <ul id="timingReviewLines"></ul>
-            <small class="timing-review-help">Cliquez sur un signalement pour revenir deux secondes avant la phrase.</small>
-            <div class="timing-review-actions">
-              <button id="reviewLyricsButton" class="secondary-button">Remplacer le texte complet</button>
-              <button id="validateTimingsButton" class="ghost-button">J’ai écouté et validé les timings</button>
+
+            <div id="emptyLyrics" class="empty-lyrics">
+              <p>Aucune parole n'a encore été reconnue.</p>
+              <textarea id="pasteLyrics" placeholder="Collez les paroles ici, une ligne par phrase…"></textarea>
+              <button id="distributeButton" class="secondary-button">Créer un timing initial</button>
             </div>
-          </div>
-          <div id="pasteMatchBox" class="paste-match-box hidden">
-            <div class="paste-match-intro">
-              <strong>Adapter les paroles à cette version</strong>
-              <p>Conçu pour les remix, versions live, reprises et montages différents de l’original. Collez les paroles dans l’ordre exact où elles sont chantées dans cet audio.</p>
-              <small>Les indications « x2 » et « bis » sont développées automatiquement. Pour une version live ou remix, retirez seulement les passages réellement absents.</small>
+            <div id="lyricsEditorHead" class="lyrics-editor-head hidden">
+              <span>Début</span><span>Fin</span><span>Paroles</span><span>État</span><span></span>
             </div>
-            <textarea id="trustedLyricsInput" placeholder="Collez les paroles exactes de cette version, ligne par ligne…"></textarea>
-            <div class="paste-match-actions">
-              <button id="cancelMatchButton" class="ghost-button">Annuler</button>
-              <button id="applyMatchButton" class="secondary-button">Utiliser et synchroniser</button>
+            <div id="lyricsEditor" class="lyrics-editor"></div>
+            <div id="editorActions" class="editor-actions hidden">
+              <button id="addLineButton" class="ghost-button">+ Ajouter une ligne</button>
+              <button id="saveLyricsButton" class="secondary-button">Enregistrer les corrections</button>
             </div>
-          </div>
-          <div id="emptyLyrics" class="empty-lyrics">
-            <p>Aucune parole n'a encore été reconnue.</p>
-            <textarea id="pasteLyrics" placeholder="Collez les paroles ici, une ligne par phrase…"></textarea>
-            <button id="distributeButton" class="secondary-button">Créer un timing initial</button>
-          </div>
-          <div id="lyricsEditorHead" class="lyrics-editor-head hidden">
-            <span>Début</span><span>Fin</span><span>Paroles</span><span>État</span><span></span>
-          </div>
-          <div id="lyricsEditor" class="lyrics-editor"></div>
-          <div id="editorActions" class="editor-actions hidden">
-            <button id="addLineButton" class="ghost-button">+ Ajouter une ligne</button>
-            <button id="saveLyricsButton" class="secondary-button">Enregistrer les corrections</button>
           </div>
         </section>
       </div>
@@ -330,6 +357,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=30" defer></script>
+  <script src="/static/app.js?v=31" defer></script>
 </body>
 </html>

@@ -65,6 +65,9 @@ def test_app_shell_is_never_served_from_an_old_project_cache():
     assert response.headers["cache-control"] == "no-store"
     assert 'id="aiSettingsButton"' in response.text
     assert 'id="nextStepCard"' in response.text
+    assert 'id="showLyricsToolsButton"' in response.text
+    assert 'id="showTimingToolsButton"' in response.text
+    assert 'id="correctionToolsPanel" class="correction-tools-panel hidden"' in response.text
     assert 'id="qualityConfigurationSummary"' in response.text
 
 

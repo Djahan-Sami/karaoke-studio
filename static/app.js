@@ -9,6 +9,7 @@ const state = {
   sourceMode: 'file',
   aiSettings: null,
   aiProviderTests: {},
+  correctionMode: '',
 };
 
 const welcomeView = $('#welcomeView');
@@ -791,10 +792,14 @@ $('#nextStepButton').addEventListener('click', () => {
   if (action === 'configure-quality') return $('#aiSettingsButton').click();
   if (action === 'quality-review') return $('#runAiReviewButton').click();
   if (action === 'lyrics') {
-    $('#onlineLyricsButton').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    state.correctionMode = 'lyrics';
+    renderEditor();
+    $('#correctionToolsPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     return $('#onlineLyricsButton').focus();
   }
   if (action === 'timing-review') {
+    state.correctionMode = 'timing';
+    renderEditor();
     $('#timingReviewBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
     return $('#timingReviewLines .timing-review-item')?.focus();
   }
@@ -807,6 +812,7 @@ function renderProject() {
   const project = state.project;
   $('#newProjectButton').textContent = project.batch_id ? '← Retour à la file' : '← Nouvelle chanson';
   $('#projectTitle').textContent = project.title;
+  $('#progressCard').classList.toggle('hidden', project.status === 'ready');
   $('#progressMessage').textContent = friendlyProjectMessage(project.message);
   $('#progressPercent').textContent = `${project.progress || 0}%`;
   $('#progressBar').style.width = `${project.progress || 0}%`;
@@ -824,6 +830,7 @@ function renderProject() {
     $('#workspace').classList.remove('hidden');
     const exportQuality = project.export_quality || { ready: false, blockers: ['Qualité non vérifiée.'] };
     $('#renderButton').disabled = project.status === 'rendering' || !exportQuality.ready;
+    $('#renderButton').classList.toggle('hidden', !exportQuality.ready);
     $('#renderButton').title = exportQuality.ready ? '' : exportQuality.blockers.join(' ');
     bindMedia(project);
     renderEditor();
@@ -1009,6 +1016,49 @@ function escapeHtml(value) {
   return div.innerHTML.replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
+function renderCorrectionTools({ hasLyrics, timingNeedsReview, attentionCount }) {
+  if (!hasLyrics && !state.correctionMode) state.correctionMode = 'lyrics';
+  const mode = state.correctionMode;
+  const panel = $('#correctionToolsPanel');
+  const lyricsButton = $('#showLyricsToolsButton');
+  const timingButton = $('#showTimingToolsButton');
+  panel.classList.toggle('hidden', !mode);
+  panel.classList.toggle('lyrics-mode', mode === 'lyrics');
+  panel.classList.toggle('timing-mode', mode === 'timing');
+  $('#lyricsToolsSection').classList.toggle('hidden', mode !== 'lyrics');
+  $('#timingToolsSection').classList.toggle('hidden', mode !== 'timing');
+  lyricsButton.classList.toggle('active', mode === 'lyrics');
+  timingButton.classList.toggle('active', mode === 'timing');
+  lyricsButton.setAttribute('aria-expanded', String(mode === 'lyrics'));
+  timingButton.setAttribute('aria-expanded', String(mode === 'timing'));
+  timingButton.textContent = attentionCount
+    ? `${mode === 'timing' ? 'Masquer' : 'Afficher'} les timings (${attentionCount})`
+    : `${mode === 'timing' ? 'Masquer' : 'Afficher'} les timings`;
+  lyricsButton.textContent = mode === 'lyrics' ? 'Masquer les paroles' : 'Modifier les paroles';
+  if (!mode) return;
+  $('#correctionToolsTitle').textContent = mode === 'timing' ? 'Timings détaillés' : 'Modifier les paroles';
+  $('#correctionToolsHint').textContent = mode === 'timing'
+    ? timingNeedsReview
+      ? 'Écoutez ou corrigez uniquement les passages qui vous semblent réellement décalés.'
+      : 'Aucun passage particulier n’est signalé. Vous pouvez tout de même ajuster les repères.'
+    : 'Le texte et les outils de recherche sont affichés ; les timings restent masqués.';
+}
+
+function setCorrectionMode(mode) {
+  state.correctionMode = state.correctionMode === mode ? '' : mode;
+  renderEditor();
+  if (state.correctionMode) {
+    $('#correctionToolsPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+$('#showLyricsToolsButton').addEventListener('click', () => setCorrectionMode('lyrics'));
+$('#showTimingToolsButton').addEventListener('click', () => setCorrectionMode('timing'));
+$('#hideCorrectionToolsButton').addEventListener('click', () => {
+  state.correctionMode = '';
+  renderEditor();
+});
+
 function renderEditor() {
   const lines = state.project.lyrics || [];
   const match = state.project.lyrics_match || {};
@@ -1039,6 +1089,11 @@ function renderEditor() {
   const issueByIndex = new Map(reviewItems.map(item => [Number(item.index), item]));
   const unreliableCount = Number(timingReport.unreliable_count || 0);
   const softReviewCount = Number(timingReport.review_count || 0);
+  renderCorrectionTools({
+    hasLyrics: lines.length > 0,
+    timingNeedsReview,
+    attentionCount: unreliableCount + softReviewCount,
+  });
   $('#timingReviewBox').classList.toggle('hidden', !timingNeedsReview);
   $('#validateTimingsButton').disabled = !exportQuality.manual_validation_allowed;
   $('#validateTimingsButton').title = exportQuality.manual_validation_allowed
@@ -1076,11 +1131,7 @@ function renderEditor() {
   $('#emptyLyrics').classList.toggle('hidden', lines.length > 0);
   $('#lyricsEditorHead').classList.toggle('hidden', lines.length === 0);
   $('#editorActions').classList.toggle('hidden', lines.length === 0);
-  const attentionLabel = [
-    unreliableCount ? `${unreliableCount} à corriger` : '',
-    softReviewCount ? `${softReviewCount} à écouter` : '',
-  ].filter(Boolean).join(' · ');
-  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}${attentionLabel ? ` · ${attentionLabel}` : (globalTimingUnverified ? ' · vérification requise' : '')}`;
+  $('#lineCount').textContent = `${lines.length} ligne${lines.length > 1 ? 's' : ''}`;
   const editor = $('#lyricsEditor');
   if (editor.dataset.version === state.project.updated_at) return;
   editor.dataset.version = state.project.updated_at;
@@ -1231,6 +1282,8 @@ $('#cancelMatchButton').addEventListener('click', () => {
   $('#pasteMatchButton').setAttribute('aria-expanded', 'false');
 });
 $('#reviewLyricsButton').addEventListener('click', () => {
+  state.correctionMode = 'lyrics';
+  renderEditor();
   $('#trustedLyricsInput').value = state.project.trusted_lyrics_text || '';
   $('#pasteMatchBox').classList.remove('hidden');
   $('#pasteMatchButton').setAttribute('aria-expanded', 'true');
