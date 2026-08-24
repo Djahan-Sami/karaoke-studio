@@ -1,3 +1,5 @@
+import json
+
 from app import ai_review
 from app.ai_review import (
     _quality_is_strictly_better,
@@ -80,6 +82,35 @@ def test_groq_transcription_uses_compatible_endpoint_and_word_timestamps(monkeyp
     assert 'name="language"' in captured["body"]
     assert 'name="languages[]"' not in captured["body"]
     assert captured["body"].count('name="timestamp_granularities[]"') == 2
+
+
+def test_http_requests_identify_the_local_app_instead_of_python_urllib(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"ok": True}).encode()
+
+    def fake_urlopen(request, timeout):
+        captured["user_agent"] = request.get_header("User-agent")
+        captured["accept"] = request.get_header("Accept")
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(ai_review.urllib.request, "urlopen", fake_urlopen)
+
+    assert ai_review._http_json("https://api.example.test/models") == {"ok": True}
+    assert captured == {
+        "user_agent": "KaraokeStudio/0.1",
+        "accept": "application/json",
+        "timeout": 240,
+    }
 
 
 def test_audit_transcript_matches_accents_and_flags_missing_lines():

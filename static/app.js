@@ -8,6 +8,7 @@ const state = {
   selectedVariant: 'clean',
   sourceMode: 'file',
   aiSettings: null,
+  aiProviderTests: {},
 };
 
 const welcomeView = $('#welcomeView');
@@ -123,6 +124,48 @@ async function api(url, options = {}) {
   return response.json();
 }
 
+function externalQualityProvider(settings = state.aiSettings) {
+  if (!settings?.external_review_enabled) return '';
+  if (settings.keys?.groq) return 'Groq';
+  if (settings.keys?.openai) return 'OpenAI';
+  return '';
+}
+
+function activeQualityEngines(settings = state.aiSettings) {
+  const engines = [];
+  if (settings?.local_qwen_enabled) engines.push('Qwen local');
+  const external = externalQualityProvider(settings);
+  if (external) engines.push(external);
+  return engines;
+}
+
+function qualityEngineLabel(settings = state.aiSettings) {
+  return activeQualityEngines(settings).join(' + ') || 'aucun moteur';
+}
+
+function reviewAttempt(review, provider) {
+  return (review?.realignment?.attempts || []).find(item => item.provider === provider);
+}
+
+function reviewUsedProvider(review, provider) {
+  return String(review?.acoustic_provider || '').includes(provider);
+}
+
+function friendlyProviderError(message) {
+  const value = String(message || '').replace(/^Groq\s*:\s*/i, '').trim();
+  if (/403|error code:\s*1010/i.test(value)) return 'accès refusé par Groq (erreur 403)';
+  if (/401|clé API.*refusée/i.test(value)) return 'clé API refusée';
+  if (/429|limite temporaire/i.test(value)) return 'limite gratuite temporairement atteinte';
+  return value || 'erreur inconnue';
+}
+
+function formatReviewDate(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+}
+
 function renderAiPrivacy() {
   const settings = state.aiSettings;
   const externalProvider = settings?.keys?.groq ? 'Groq' : settings?.keys?.openai ? 'OpenAI' : '';
@@ -132,13 +175,41 @@ function renderAiPrivacy() {
     : '⌘ Traitement local — votre musique ne quitte pas cet ordinateur';
 }
 
+function renderQualityConfigurationSummary() {
+  const summary = $('#qualityConfigurationSummary');
+  if (!summary) return;
+  const enabled = $('#aiEnabledInput').checked;
+  const automatic = $('#aiAutomaticInput').checked;
+  const qwen = $('#qwenEnabledInput').checked;
+  const externalAllowed = $('#externalReviewEnabledInput').checked;
+  const groqReady = Boolean(state.aiSettings?.keys?.groq || $('#groqKeyInput').value.trim());
+  const engines = [qwen ? 'Qwen local' : '', externalAllowed && groqReady ? 'Groq' : ''].filter(Boolean);
+  summary.classList.toggle('disabled', !enabled);
+  if (!enabled) {
+    summary.innerHTML = '<strong>Contrôle désactivé</strong>Aucun moteur supplémentaire ne vérifiera les timings.';
+    return;
+  }
+  const schedule = automatic ? 'automatiquement sur chaque nouveau karaoké' : 'uniquement quand vous cliquez sur « Vérifier »';
+  summary.innerHTML = `<strong>${escapeHtml(engines.join(' + ') || 'Aucun moteur sélectionné')}</strong>Le contrôle sera lancé ${schedule}.${externalAllowed && !groqReady ? ' Ajoutez une clé pour utiliser Groq.' : ''}`;
+}
+
 function fillAiSettingsForm(settings) {
   $('#aiEnabledInput').checked = Boolean(settings.enabled);
   $('#aiAutomaticInput').checked = Boolean(settings.automatic);
   $('#externalReviewEnabledInput').checked = Boolean(settings.external_review_enabled);
   $('#qwenEnabledInput').checked = Boolean(settings.local_qwen_enabled);
   $('#aiBudgetInput').value = Number(settings.monthly_budget_usd || 5);
-  $('#groqKeyState').textContent = settings.keys?.groq ? '· clé enregistrée' : '· aucune clé';
+  const groqRequests = Number(settings.usage?.providers?.groq?.requests || 0);
+  const groqTest = state.aiProviderTests.groq;
+  $('#groqKeyState').textContent = settings.keys?.groq
+    ? groqTest === 'ok'
+      ? '· clé vérifiée, prête'
+      : groqTest === 'error'
+        ? '· le dernier test a échoué'
+        : groqRequests
+          ? `· utilisée ${groqRequests} fois ce mois-ci`
+          : '· enregistrée, pas encore utilisée'
+    : '· aucune clé';
   $('#openAiKeyState').textContent = settings.keys?.openai ? '· clé enregistrée' : '· aucune clé';
   $('#groqKeyInput').value = '';
   $('#openAiKeyInput').value = '';
@@ -150,13 +221,26 @@ function fillAiSettingsForm(settings) {
       : 'Le composant sera installé au prochain lancement de l’application.';
   const used = Number(settings.usage?.estimated_cost_usd || 0);
   $('#aiUsageStatus').textContent = `${used.toFixed(3)} $ estimé ce mois-ci sur ${Number(settings.monthly_budget_usd || 5).toFixed(2)} $.`;
+  const groqBadge = $('#groqProviderBadge');
+  groqBadge.textContent = settings.keys?.groq ? (groqTest === 'error' ? 'À vérifier' : 'Prêt') : 'À configurer';
+  groqBadge.className = `provider-badge ${settings.keys?.groq ? (groqTest === 'error' ? 'error' : 'ready') : ''}`;
+  const engines = qualityEngineLabel(settings);
+  $('#aiSettingsButton').textContent = settings.enabled ? `Qualité · ${engines}` : 'Réglages qualité';
+  $('#aiSettingsButton').title = settings.enabled
+    ? `${engines} — ${settings.automatic ? 'automatique' : 'lancement manuel'}`
+    : 'Configurer la vérification automatique des timings';
+  renderQualityConfigurationSummary();
 }
 
 async function loadAiSettings() {
   try {
     state.aiSettings = await api('/api/ai/settings');
+    fillAiSettingsForm(state.aiSettings);
     renderAiPrivacy();
-    if (state.project) renderAiReview(state.project);
+    if (state.project) {
+      renderAiReview(state.project);
+      renderNextStep(state.project);
+    }
     return state.aiSettings;
   } catch (_) {
     state.aiSettings = null;
@@ -185,7 +269,10 @@ async function saveAiSettings(closeDialog = true) {
   });
   fillAiSettingsForm(state.aiSettings);
   renderAiPrivacy();
-  if (state.project) renderAiReview(state.project);
+  if (state.project) {
+    renderAiReview(state.project);
+    renderNextStep(state.project);
+  }
   if (closeDialog) $('#aiSettingsDialog').close();
   return state.aiSettings;
 }
@@ -219,10 +306,21 @@ document.querySelectorAll('.test-ai-provider').forEach(button => button.addEvent
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ provider: button.dataset.provider }),
     });
+    state.aiProviderTests[button.dataset.provider] = 'ok';
+    fillAiSettingsForm(state.aiSettings);
     toast(`${result.provider} répond correctement.`);
-  } catch (error) { toast(error.message); }
+  } catch (error) {
+    state.aiProviderTests[button.dataset.provider] = 'error';
+    fillAiSettingsForm(state.aiSettings);
+    toast(error.message);
+  }
   finally { button.disabled = false; button.textContent = label; }
 }));
+
+['#aiEnabledInput', '#aiAutomaticInput', '#externalReviewEnabledInput', '#qwenEnabledInput'].forEach(selector => {
+  $(selector).addEventListener('change', renderQualityConfigurationSummary);
+});
+$('#groqKeyInput').addEventListener('input', renderQualityConfigurationSummary);
 
 async function checkEngine() {
   try {
@@ -291,11 +389,18 @@ async function loadRecentProjects() {
       const active = (!project.batch_id && Boolean(project.pending_action))
         || ['queued', 'importing', 'processing', 'rendering'].includes(project.status)
         || ['queued', 'processing', 'rendering'].includes(project.batch_status);
+      const timing = project.export_quality?.timing || {};
+      const unreliable = Number(timing.unreliable_count || 0);
+      const toReview = Number(timing.review_count || 0);
+      const attention = [
+        unreliable ? `${counted(unreliable, 'passage')} à corriger` : '',
+        toReview ? `${counted(toReview, 'passage')} à écouter` : '',
+      ].filter(Boolean).join(' · ');
       const status = project.output_url ? 'MP4 prêt'
         : active ? `${project.message || 'Traitement en cours'} · ${Number(project.progress || 0)}%`
         : project.status === 'error' ? (project.batch_id ? 'Import interrompu · ouvrir pour les détails' : 'Import interrompu · nouvelle tentative possible')
         : project.export_quality?.ready ? 'Prêt à exporter'
-        : 'À vérifier avant export';
+        : attention || 'Vérification finale à faire';
       return `<div class="active-batch-card recent-project-card">
         <a class="recent-project-main" href="/?project=${escapeHtml(project.id)}" title="${escapeHtml(friendlyProjectMessage(project.message) || project.title)}">
           <strong>${escapeHtml(project.title)}</strong>
@@ -515,6 +620,188 @@ async function loadProject() {
   } catch (error) { toast(error.message); }
 }
 
+function setCheckpoint(selector, text, status = '') {
+  const checkpoint = $(selector);
+  checkpoint.textContent = text;
+  checkpoint.className = status;
+}
+
+function showNextStep({ tone = '', title, description, action = '', button = '' }) {
+  const card = $('#nextStepCard');
+  card.className = `next-step-card ${tone}`.trim();
+  $('#nextStepTitle').textContent = title;
+  $('#nextStepDescription').textContent = description;
+  const nextButton = $('#nextStepButton');
+  nextButton.classList.toggle('hidden', !action);
+  nextButton.dataset.action = action;
+  nextButton.textContent = button || 'Continuer →';
+  nextButton.disabled = action === 'wait';
+}
+
+function renderNextStep(project) {
+  const card = $('#nextStepCard');
+  if (!['ready', 'rendering'].includes(project.status)) {
+    card.classList.add('hidden');
+    return;
+  }
+
+  const lyrics = project.lyrics || [];
+  const review = project.ai_review || {};
+  const quality = project.export_quality || {};
+  const running = ['queued', 'processing'].includes(review.status) || project.pending_action === 'ai_review';
+  const external = externalQualityProvider();
+  const externalAttempt = external ? reviewAttempt(review, external) : null;
+  const externalUsed = external ? reviewUsedProvider(review, external) : false;
+  const reviewDone = ['confirmed', 'attention'].includes(review.status);
+  const unreliable = Number(quality.timing?.unreliable_count || 0);
+  const toReview = Number(quality.timing?.review_count || 0);
+
+  setCheckpoint('#lyricsCheckpoint', lyrics.length ? '✓ Paroles trouvées' : 'Paroles manquantes', lyrics.length ? 'done' : 'failed');
+  if (running) {
+    setCheckpoint('#qualityCheckpoint', 'Timings en cours', 'active');
+  } else if (externalAttempt?.error) {
+    setCheckpoint('#qualityCheckpoint', `${external} en échec`, 'failed');
+  } else if (reviewDone) {
+    setCheckpoint('#qualityCheckpoint', `✓ ${review.acoustic_provider || 'Timings contrôlés'}`, 'done');
+  } else {
+    setCheckpoint('#qualityCheckpoint', 'Timings à contrôler', 'active');
+  }
+  setCheckpoint(
+    '#exportCheckpoint',
+    project.output_url ? '✓ Vidéo exportée' : quality.ready ? 'Export prêt' : 'Export bloqué',
+    project.output_url ? 'done' : quality.ready ? 'active' : '',
+  );
+
+  if (project.status === 'rendering') {
+    showNextStep({
+      tone: 'processing',
+      title: 'Création de la vidéo en cours',
+      description: 'Vous n’avez rien à faire. La vidéo apparaîtra ici dès qu’elle sera prête.',
+      action: 'wait',
+      button: 'Export en cours…',
+    });
+    return;
+  }
+  if (!lyrics.length) {
+    showNextStep({
+      tone: 'error',
+      title: 'Trouver les paroles de cette version',
+      description: 'Les paroles sont nécessaires avant de pouvoir vérifier les timings et exporter la vidéo.',
+      action: 'lyrics',
+      button: 'Trouver les paroles →',
+    });
+    return;
+  }
+  if (running) {
+    showNextStep({
+      tone: 'processing',
+      title: 'Vérification automatique en cours',
+      description: `${qualityEngineLabel()} analyse les timings. Vous pouvez laisser cette page ouverte et attendre le résultat.`,
+      action: 'wait',
+      button: 'Contrôle en cours…',
+    });
+    return;
+  }
+  if (!state.aiSettings) {
+    showNextStep({
+      tone: 'processing',
+      title: 'Chargement des réglages qualité',
+      description: 'L’application vérifie quels moteurs sont disponibles.',
+      action: 'wait',
+      button: 'Chargement…',
+    });
+    return;
+  }
+  if (!state.aiSettings.enabled || !activeQualityEngines().length) {
+    showNextStep({
+      title: 'Activer la vérification automatique',
+      description: 'Configurez une fois le contrôle qualité pour savoir précisément quels timings sont fiables.',
+      action: 'configure-quality',
+      button: 'Configurer la qualité →',
+    });
+    return;
+  }
+  if (review.status === 'error') {
+    showNextStep({
+      tone: 'error',
+      title: 'La vérification a été interrompue',
+      description: review.message || 'Le projet reste intact. Vous pouvez relancer le contrôle.',
+      action: 'quality-review',
+      button: `Relancer ${qualityEngineLabel()} →`,
+    });
+    return;
+  }
+  if (external && reviewDone && !externalUsed) {
+    const failed = externalAttempt?.error;
+    showNextStep({
+      tone: failed ? 'error' : '',
+      title: failed ? `${external} n’a pas pu vérifier ce projet` : `${external} n’a pas encore vérifié ce projet`,
+      description: failed
+        ? `${friendlyProviderError(externalAttempt.error)}. Qwen a terminé et aucun timing moins fiable n’a été appliqué.`
+        : reviewDone
+          ? `Ce projet a été contrôlé avec ${review.acoustic_provider || 'Qwen'} avant que ${external} soit prêt.`
+          : `${qualityEngineLabel()} effectuera maintenant la vérification complète.`,
+      action: 'quality-review',
+      button: `Vérifier avec ${qualityEngineLabel()} →`,
+    });
+    return;
+  }
+  if (!reviewDone) {
+    showNextStep({
+      title: 'Lancer la vérification automatique',
+      description: `${qualityEngineLabel()} vérifiera les paroles et les timings. Les propositions moins fiables seront refusées.`,
+      action: 'quality-review',
+      button: `Vérifier avec ${qualityEngineLabel()} →`,
+    });
+    return;
+  }
+  if (!quality.ready) {
+    const count = unreliable + toReview;
+    showNextStep({
+      title: count ? `${count} passage${count > 1 ? 's' : ''} à vérifier avant l’export` : 'Une vérification est nécessaire avant l’export',
+      description: unreliable
+        ? `Commencez par les ${unreliable} passage${unreliable > 1 ? 's' : ''} rouges, puis écoutez les ${toReview} passage${toReview > 1 ? 's' : ''} orange.`
+        : 'Écoutez les passages signalés. Vous pourrez ensuite valider les timings et exporter la vidéo.',
+      action: 'timing-review',
+      button: 'Voir les passages signalés →',
+    });
+    return;
+  }
+  if (project.output_url) {
+    showNextStep({
+      tone: 'success',
+      title: 'Votre vidéo karaoké est prête',
+      description: `Les timings ont été contrôlés avec ${review.acoustic_provider || qualityEngineLabel()}.`,
+      action: 'download',
+      button: 'Télécharger le MP4 ↓',
+    });
+    return;
+  }
+  showNextStep({
+    tone: 'success',
+    title: 'Tout est prêt pour l’export',
+    description: `Les paroles et les timings ont été validés avec ${review.acoustic_provider || qualityEngineLabel()}.`,
+    action: 'export',
+    button: 'Créer la vidéo MP4 →',
+  });
+}
+
+$('#nextStepButton').addEventListener('click', () => {
+  const action = $('#nextStepButton').dataset.action;
+  if (action === 'configure-quality') return $('#aiSettingsButton').click();
+  if (action === 'quality-review') return $('#runAiReviewButton').click();
+  if (action === 'lyrics') {
+    $('#onlineLyricsButton').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return $('#onlineLyricsButton').focus();
+  }
+  if (action === 'timing-review') {
+    $('#timingReviewBox').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return $('#timingReviewLines .timing-review-item')?.focus();
+  }
+  if (action === 'export') return $('#renderButton').click();
+  if (action === 'download') return $('#videoResult').click();
+});
+
 const stageOrder = ['import', 'analyse', 'separation', 'transcription', 'subtitles', 'ready'];
 function renderProject() {
   const project = state.project;
@@ -541,6 +828,7 @@ function renderProject() {
     bindMedia(project);
     renderEditor();
     renderAiReview(project);
+    renderNextStep(project);
     updateKaraoke();
     renderFidelity(project);
   }
@@ -554,57 +842,78 @@ function renderProject() {
   else videoResult.removeAttribute('href');
 }
 
+function providerResultHtml(review, provider, configured) {
+  const attempt = reviewAttempt(review, provider);
+  const used = reviewUsedProvider(review, provider);
+  if (attempt?.error) {
+    return `<span class="provider-result error"><b>✕ ${escapeHtml(provider)}</b><small>${escapeHtml(friendlyProviderError(attempt.error))}</small></span>`;
+  }
+  if (attempt || used) {
+    const result = attempt?.applied ? 'timings améliorés' : 'timings actuels conservés';
+    return `<span class="provider-result used"><b>✓ ${escapeHtml(provider)}</b><small>utilisé · ${result}</small></span>`;
+  }
+  if (configured) {
+    return `<span class="provider-result pending"><b>○ ${escapeHtml(provider)}</b><small>prêt, pas utilisé sur ce projet</small></span>`;
+  }
+  return '';
+}
+
 function renderAiReview(project) {
   const review = project.ai_review || {};
   const settings = state.aiSettings;
   const enabled = Boolean(settings?.enabled);
+  const engines = qualityEngineLabel(settings);
+  const external = externalQualityProvider(settings);
+  const externalAttempt = external ? reviewAttempt(review, external) : null;
+  const externalUsed = external ? reviewUsedProvider(review, external) : false;
   const running = ['queued', 'processing'].includes(review.status) || project.pending_action === 'ai_review';
   const button = $('#runAiReviewButton');
   button.disabled = running;
-  button.textContent = running ? 'Contrôle en cours…' : enabled ? (review.status ? 'Relancer le contrôle' : 'Contrôler maintenant') : 'Configurer';
+  if (running) button.textContent = 'Vérification en cours…';
+  else if (!enabled) button.textContent = 'Configurer';
+  else if (external && !externalUsed && review.status) button.textContent = `Utiliser ${external} sur ce projet`;
+  else if (review.status) button.textContent = `Relancer ${engines}`;
+  else button.textContent = `Lancer ${engines}`;
 
   const status = $('#aiReviewStatus');
   const details = $('#aiReviewDetails');
   if (running) {
-    status.textContent = review.message || 'Comparaison des pistes en cours…';
-    details.classList.add('hidden');
-    return;
-  }
-  if (review.status === 'error') {
-    status.textContent = `Contrôle interrompu : ${review.message || 'erreur inconnue'}`;
-    details.classList.add('hidden');
-    return;
-  }
-  if (review.status === 'stale') {
-    status.textContent = review.message || 'Les paroles ont changé depuis le dernier contrôle.';
-  } else if (review.status === 'confirmed') {
-    status.textContent = review.message || 'Le contrôle externe concorde avec l’alignement local.';
-  } else if (review.status === 'attention') {
-    status.textContent = review.message || 'Certains passages méritent encore une écoute.';
+    status.textContent = review.message || `${engines} vérifie actuellement les timings…`;
+  } else if (review.status === 'error') {
+    status.textContent = `Vérification interrompue : ${review.message || 'erreur inconnue'}`;
+  } else if (externalAttempt?.error) {
+    status.textContent = `${review.acoustic_provider || 'Qwen'} a terminé, mais ${external} n’a pas été utilisé : ${friendlyProviderError(externalAttempt.error)}.`;
+  } else if (external && review.status && !externalUsed) {
+    status.textContent = `Ce projet a été contrôlé avec ${review.acoustic_provider || 'Qwen'} avant l’ajout de ${external}. Relancez pour l’utiliser.`;
+  } else if (review.status === 'stale') {
+    status.textContent = review.message || 'Les paroles ont changé : une nouvelle vérification est recommandée.';
+  } else if (['confirmed', 'attention'].includes(review.status)) {
+    const completed = formatReviewDate(review.completed_at);
+    status.textContent = `Terminé${completed ? ` le ${completed}` : ''} avec ${review.acoustic_provider || 'le contrôle local'}. ${review.message || ''}`.trim();
   } else {
-    const configured = Boolean(settings?.local_qwen_enabled || settings?.keys?.groq || settings?.keys?.openai);
     status.textContent = enabled
-      ? configured
-        ? 'Prêt — les nouveaux repères seront acceptés uniquement s’ils améliorent le résultat.'
-        : 'Activez Qwen local ou ajoutez une clé Groq/OpenAI.'
-      : 'Facultatif — activez le recalage local gratuit dans les réglages.';
+      ? `Pas encore vérifié. Un clic lancera ${engines}.`
+      : 'Contrôle désactivé. Ouvrez les réglages pour l’activer sur chaque nouveau karaoké.';
   }
 
+  const providerResults = [
+    providerResultHtml(review, 'Qwen local', Boolean(settings?.local_qwen_enabled)),
+    providerResultHtml(review, 'Groq', Boolean(settings?.external_review_enabled && settings?.keys?.groq)),
+    providerResultHtml(review, 'OpenAI', Boolean(settings?.external_review_enabled && settings?.keys?.openai && !settings?.keys?.groq)),
+  ].filter(Boolean).join('');
   const report = review.report;
-  if (!report || !['confirmed', 'attention', 'stale'].includes(review.status)) {
+  if (!providerResults && !report) {
     details.classList.add('hidden');
     return;
   }
-  const cost = Number(review.usage?.estimated_cost_usd || 0);
   const realignment = review.realignment?.applied ? 'Améliorés' : review.realignment?.attempted ? 'Conservés' : 'Non modifiés';
-  const provider = review.acoustic_provider || 'Contrôle local';
-  const summary = review.validation?.summary || '';
   details.classList.remove('hidden');
   details.innerHTML = `
-    <span><b>${report.confirmed_lines}/${report.line_count}</b><small>lignes reconnues</small></span>
-    <span><b>${realignment}</b><small>timings</small></span>
-    <span><b>${cost ? `${cost.toFixed(3)} $` : '0 $'}</b><small>coût estimé</small></span>
-    <div class="ai-review-summary">${escapeHtml(provider)}. ${escapeHtml(summary)}</div>`;
+    <div class="provider-results">${providerResults}</div>
+    ${report ? `<span><b>${report.confirmed_lines}/${report.line_count}</b><small>repères fiables</small></span>` : ''}
+    ${report ? `<span><b>${realignment}</b><small>timings finaux</small></span>` : ''}
+    ${review.completed_at ? `<span><b>${escapeHtml(formatReviewDate(review.completed_at))}</b><small>dernier contrôle</small></span>` : ''}
+    ${review.validation?.summary ? `<div class="ai-review-summary">${escapeHtml(review.validation.summary)}</div>` : ''}`;
 }
 
 $('#runAiReviewButton').addEventListener('click', async () => {
@@ -616,10 +925,11 @@ $('#runAiReviewButton').addEventListener('click', async () => {
   button.disabled = true;
   try {
     await api(`/api/projects/${state.project.id}/ai-review`, { method: 'POST' });
-    state.project.ai_review = { status: 'queued', message: 'Contrôle qualité ajouté à la file' };
+    state.project.ai_review = { status: 'queued', message: `${qualityEngineLabel()} ajouté à la file de vérification` };
     renderAiReview(state.project);
+    renderNextStep(state.project);
     startPolling();
-    toast('Contrôle qualité lancé. Vous pouvez suivre son avancement ici.');
+    toast(`${qualityEngineLabel()} lancé. Le résultat apparaîtra dans « Prochaine étape ».`);
   } catch (error) {
     button.disabled = false;
     toast(error.message);

@@ -191,17 +191,40 @@ def _usage_month() -> str:
     return datetime.now(UTC).strftime("%Y-%m")
 
 
+def _empty_usage() -> dict[str, Any]:
+    return {
+        "month": _usage_month(),
+        "estimated_cost_usd": 0.0,
+        "audio_seconds": 0.0,
+        "requests": 0,
+        "providers": {
+            "groq": {"requests": 0, "audio_seconds": 0.0, "estimated_cost_usd": 0.0},
+            "openai": {"requests": 0, "audio_seconds": 0.0, "estimated_cost_usd": 0.0},
+        },
+    }
+
+
 def current_usage() -> dict[str, Any]:
     with _LOCK:
         usage = _read_json(USAGE_FILE)
     if usage.get("month") != _usage_month():
-        return {"month": _usage_month(), "estimated_cost_usd": 0.0, "audio_seconds": 0.0, "requests": 0}
-    return {
+        return _empty_usage()
+    result = {
         "month": usage["month"],
         "estimated_cost_usd": round(float(usage.get("estimated_cost_usd") or 0), 4),
         "audio_seconds": round(float(usage.get("audio_seconds") or 0), 1),
         "requests": int(usage.get("requests") or 0),
+        "providers": {},
     }
+    stored_providers = usage.get("providers") or {}
+    for provider in ("groq", "openai"):
+        stored = stored_providers.get(provider) or {}
+        result["providers"][provider] = {
+            "requests": int(stored.get("requests") or 0),
+            "audio_seconds": round(float(stored.get("audio_seconds") or 0), 1),
+            "estimated_cost_usd": round(float(stored.get("estimated_cost_usd") or 0), 4),
+        }
+    return result
 
 
 def ensure_budget(projected_cost_usd: float) -> None:
@@ -213,12 +236,30 @@ def ensure_budget(projected_cost_usd: float) -> None:
         )
 
 
-def record_usage(*, cost_usd: float, audio_seconds: float, requests: int = 1) -> None:
+def record_usage(
+    *,
+    cost_usd: float,
+    audio_seconds: float,
+    requests: int = 1,
+    provider: str = "",
+) -> None:
     with _LOCK:
         usage = current_usage()
-        usage["estimated_cost_usd"] = round(usage["estimated_cost_usd"] + max(0.0, cost_usd), 6)
-        usage["audio_seconds"] = round(usage["audio_seconds"] + max(0.0, audio_seconds), 3)
-        usage["requests"] += max(0, int(requests))
+        safe_cost = max(0.0, cost_usd)
+        safe_seconds = max(0.0, audio_seconds)
+        safe_requests = max(0, int(requests))
+        usage["estimated_cost_usd"] = round(usage["estimated_cost_usd"] + safe_cost, 6)
+        usage["audio_seconds"] = round(usage["audio_seconds"] + safe_seconds, 3)
+        usage["requests"] += safe_requests
+        if provider in usage["providers"]:
+            provider_usage = usage["providers"][provider]
+            provider_usage["estimated_cost_usd"] = round(
+                provider_usage["estimated_cost_usd"] + safe_cost, 6
+            )
+            provider_usage["audio_seconds"] = round(
+                provider_usage["audio_seconds"] + safe_seconds, 3
+            )
+            provider_usage["requests"] += safe_requests
         _atomic_write(USAGE_FILE, usage)
 
 

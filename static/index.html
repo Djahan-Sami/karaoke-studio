@@ -15,7 +15,7 @@
       <span>Karaoké <b>Studio</b></span>
     </a>
     <div class="topbar-actions">
-      <button id="aiSettingsButton" class="exports-button" type="button">Contrôle qualité</button>
+      <button id="aiSettingsButton" class="exports-button" type="button">Réglages qualité</button>
       <button class="exports-button" type="button" data-open-exports>Ouvrir mes exports</button>
       <div id="engineStatus" class="engine-status"><span class="status-dot"></span>Vérification du moteur…</div>
     </div>
@@ -141,6 +141,20 @@
         </div>
       </div>
 
+      <section id="nextStepCard" class="next-step-card hidden" aria-live="polite">
+        <div class="next-step-main">
+          <span class="next-step-kicker">Prochaine étape</span>
+          <h3 id="nextStepTitle">Vérifier votre karaoké</h3>
+          <p id="nextStepDescription"></p>
+          <div class="project-checkpoints">
+            <span id="lyricsCheckpoint">Paroles</span>
+            <span id="qualityCheckpoint">Timings</span>
+            <span id="exportCheckpoint">Export</span>
+          </div>
+        </div>
+        <button id="nextStepButton" class="primary-button next-step-button" type="button">Continuer →</button>
+      </section>
+
       <div id="workspace" class="workspace hidden">
         <section class="preview-panel panel">
           <div class="panel-heading"><span>Aperçu</span><small id="timeDisplay">00:00 / 00:00</small></div>
@@ -189,8 +203,8 @@
           <div id="aiReviewBox" class="ai-review-box">
             <div class="ai-review-heading">
               <div>
-                <strong>Contrôle automatique des timings</strong>
-                <small id="aiReviewStatus">Facultatif — recale les paroles exactes sans accepter de régression.</small>
+                <strong>Vérification automatique des timings</strong>
+                <small id="aiReviewStatus">L’application indique ici les moteurs réellement utilisés sur ce projet.</small>
               </div>
               <button id="runAiReviewButton" class="mini-button" type="button">Contrôler maintenant</button>
             </div>
@@ -253,59 +267,61 @@
   <dialog id="aiSettingsDialog" class="settings-dialog">
     <form id="aiSettingsForm" method="dialog">
       <div class="settings-heading">
-        <div><span class="eyebrow">Facultatif</span><h2>Contrôle qualité</h2></div>
+        <div><span class="eyebrow">Timings du karaoké</span><h2>Contrôle qualité</h2></div>
         <button id="closeAiSettingsButton" class="dialog-close" type="button" aria-label="Fermer">×</button>
       </div>
-      <p class="settings-intro">L’application peut recaler les paroles exactes avec Qwen sur cet ordinateur, puis demander une seconde écoute à Groq ou OpenAI. Un nouveau timing n’est gardé que s’il améliore objectivement le résultat.</p>
+      <p class="settings-intro">Choisissez une fois comment vérifier les chansons. L’application appliquera ensuite ces réglages à chaque nouveau karaoké et indiquera clairement ce qui a été utilisé.</p>
+      <div id="qualityConfigurationSummary" class="settings-summary"></div>
       <label class="settings-toggle">
         <input id="aiEnabledInput" type="checkbox">
-        <span><strong>Activer le contrôle qualité</strong><small>Vous choisissez ci-dessous les moteurs utilisés.</small></span>
+        <span><strong>Activer la vérification des timings</strong><small>Les changements moins fiables sont automatiquement refusés.</small></span>
       </label>
       <label class="settings-toggle">
         <input id="aiAutomaticInput" type="checkbox" checked>
         <span><strong>Lancer automatiquement</strong><small>Après la recherche des paroles, y compris dans une file de chansons.</small></span>
       </label>
-      <label class="settings-toggle">
-        <input id="externalReviewEnabledInput" type="checkbox" checked>
-        <span><strong>Autoriser une seconde écoute en ligne</strong><small>N’envoie la voix isolée que si une clé Groq ou OpenAI est aussi enregistrée.</small></span>
-      </label>
-
       <div class="settings-section">
-        <div class="settings-section-title"><strong>1. Alignement local Qwen — recommandé</strong><small id="qwenLocalState">Paroles et audio restent sur cet ordinateur.</small></div>
+        <div class="settings-section-title"><strong>Qwen local <span class="provider-badge local">Privé</span></strong><small id="qwenLocalState">Paroles et audio restent sur cet ordinateur.</small></div>
         <label class="settings-toggle">
           <input id="qwenEnabledInput" type="checkbox" checked>
           <span><strong>Utiliser Qwen ForcedAligner</strong><small>Téléchargement unique d’environ 1,9 Go au premier contrôle. Plus lent sur cet ordinateur, mais gratuit et privé.</small></span>
         </label>
       </div>
 
-      <div class="settings-section">
-        <div class="settings-section-title"><strong>2. Seconde écoute Groq — gratuite</strong><small>Whisper Large V3 vérifie les mots et propose ses propres timestamps. Groq est prioritaire si les deux clés sont présentes.</small></div>
+      <div class="settings-section groq-section">
+        <div class="settings-section-title"><strong>Groq <span id="groqProviderBadge" class="provider-badge">À configurer</span></strong><small>Seconde écoute gratuite avec Whisper Large V3. Recommandé en complément de Qwen.</small></div>
+        <label class="settings-toggle compact-toggle">
+          <input id="externalReviewEnabledInput" type="checkbox" checked>
+          <span><strong>Utiliser Groq pour la seconde écoute</strong><small>La voix isolée est envoyée uniquement si cette option et une clé sont présentes.</small></span>
+        </label>
         <div class="settings-provider-fields">
           <label>Clé API Groq <small id="groqKeyState"></small>
             <input id="groqKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
           </label>
-          <button class="mini-button test-ai-provider" type="button" data-provider="groq">Tester Groq</button>
-          <small class="settings-warning">Le palier gratuit de Groq a des limites d’usage. La voix isolée lui est envoyée uniquement si cette clé est configurée.</small>
+          <button class="mini-button test-ai-provider" type="button" data-provider="groq">Vérifier la clé Groq</button>
+          <small class="settings-warning">La clé est chiffrée dans votre profil Windows et n’est jamais ajoutée au dépôt Git.</small>
         </div>
       </div>
 
-      <div class="settings-section">
-        <div class="settings-section-title"><strong>3. OpenAI — option payante</strong><small>Utilisé seulement lorsqu’aucune clé Groq n’est enregistrée.</small></div>
-        <div class="settings-provider-fields">
-          <label>Clé API OpenAI <small id="openAiKeyState"></small>
-            <input id="openAiKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+      <details class="settings-advanced">
+        <summary>Option avancée : utiliser OpenAI à la place de Groq</summary>
+        <div class="settings-section">
+          <div class="settings-section-title"><strong>OpenAI <span class="provider-badge paid">Payant</span></strong><small>Utilisé seulement lorsqu’aucune clé Groq n’est enregistrée.</small></div>
+          <div class="settings-provider-fields">
+            <label>Clé API OpenAI <small id="openAiKeyState"></small>
+              <input id="openAiKeyInput" type="password" autocomplete="off" placeholder="Laisser vide pour conserver la clé enregistrée">
+            </label>
+            <button class="mini-button test-ai-provider" type="button" data-provider="openai">Vérifier la clé OpenAI</button>
+            <small class="settings-warning">La clé API et sa facturation sont distinctes de votre abonnement ChatGPT.</small>
+          </div>
+        </div>
+        <div class="settings-budget">
+          <label>Plafond OpenAI mensuel
+            <span><input id="aiBudgetInput" type="number" min="0.1" max="1000" step="0.5" value="5"> $</span>
           </label>
-          <button class="mini-button test-ai-provider" type="button" data-provider="openai">Tester OpenAI</button>
-          <small class="settings-warning">La clé API et sa facturation sont distinctes de votre abonnement ChatGPT. Elle reste chiffrée dans votre profil Windows.</small>
+          <small id="aiUsageStatus">Aucune dépense estimée ce mois-ci.</small>
         </div>
-      </div>
-
-      <div class="settings-budget">
-        <label>Plafond OpenAI mensuel
-          <span><input id="aiBudgetInput" type="number" min="0.1" max="1000" step="0.5" value="5"> $</span>
-        </label>
-        <small id="aiUsageStatus">Aucune dépense estimée ce mois-ci.</small>
-      </div>
+      </details>
       <div class="settings-actions">
         <button id="cancelAiSettingsButton" class="ghost-button" type="button">Annuler</button>
         <button id="saveAiSettingsButton" class="secondary-button" type="submit">Enregistrer</button>
@@ -314,6 +330,6 @@
   </dialog>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=28" defer></script>
+  <script src="/static/app.js?v=30" defer></script>
 </body>
 </html>

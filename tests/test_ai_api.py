@@ -64,6 +64,8 @@ def test_app_shell_is_never_served_from_an_old_project_cache():
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert 'id="aiSettingsButton"' in response.text
+    assert 'id="nextStepCard"' in response.text
+    assert 'id="qualityConfigurationSummary"' in response.text
 
 
 def test_starting_review_for_unknown_project_returns_404(monkeypatch, tmp_path):

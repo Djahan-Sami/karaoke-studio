@@ -73,3 +73,23 @@ def test_monthly_budget_blocks_the_next_request(monkeypatch, tmp_path):
         ai_settings.ensure_budget(0.11)
 
     ai_settings.ensure_budget(0.1)
+
+
+def test_usage_identifies_which_online_provider_was_really_used(monkeypatch, tmp_path):
+    _redirect_files(monkeypatch, tmp_path)
+
+    ai_settings.record_usage(
+        cost_usd=0.0,
+        audio_seconds=185,
+        requests=1,
+        provider="groq",
+    )
+
+    usage = ai_settings.current_usage()
+    assert usage["requests"] == 1
+    assert usage["providers"]["groq"] == {
+        "requests": 1,
+        "audio_seconds": 185.0,
+        "estimated_cost_usd": 0.0,
+    }
+    assert usage["providers"]["openai"]["requests"] == 0

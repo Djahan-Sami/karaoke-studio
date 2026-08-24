@@ -168,7 +168,12 @@ def _http_json(
     timeout: int = 240,
     provider_name: str = "OpenAI",
 ) -> dict[str, Any]:
-    request = urllib.request.Request(url, data=body, headers=headers or {}, method=method)
+    request_headers = {
+        "Accept": "application/json",
+        "User-Agent": "KaraokeStudio/0.1",
+        **(headers or {}),
+    }
+    request = urllib.request.Request(url, data=body, headers=request_headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = response.read().decode("utf-8", errors="replace")
@@ -317,7 +322,12 @@ def _perform_openai_review(
     })
 
     total_cost = sum(float(call["estimated_cost_usd"]) for call in calls)
-    record_usage(cost_usd=total_cost, audio_seconds=duration * len(calls), requests=len(calls))
+    record_usage(
+        cost_usd=total_cost,
+        audio_seconds=duration * len(calls),
+        requests=len(calls),
+        provider="openai",
+    )
     return semantic_text, timed_lines, {
         "provider": "OpenAI",
         "calls": calls,
@@ -346,7 +356,7 @@ def _perform_groq_review(
         provider_name="Groq",
     )
     timed_lines = timed_transcription_to_lines(response)
-    record_usage(cost_usd=0.0, audio_seconds=duration, requests=1)
+    record_usage(cost_usd=0.0, audio_seconds=duration, requests=1, provider="groq")
     return str(response.get("text") or "").strip(), timed_lines, {
         "provider": "Groq",
         "calls": [{"model": GROQ_TRANSCRIPTION_MODEL, "estimated_cost_usd": 0.0}],
