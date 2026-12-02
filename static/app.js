@@ -10,6 +10,7 @@ const state = {
   aiSettings: null,
   aiProviderTests: {},
   correctionMode: '',
+  stoppingProjectIds: new Set(),
 };
 
 const welcomeView = $('#welcomeView');
@@ -407,6 +408,9 @@ async function loadRecentProjects() {
           <strong>${escapeHtml(project.title)}</strong>
           <small>${escapeHtml(status)}</small>
         </a>
+        ${isCancellable(project)
+          ? `<button class="mini-button cancel-project" data-project-id="${escapeHtml(project.id)}"${state.stoppingProjectIds.has(project.id) ? ' disabled' : ''}>Annuler</button>`
+          : ''}
         ${project.status === 'error' && !project.batch_id
           ? `<button class="mini-button retry-project" data-project-id="${escapeHtml(project.id)}">Réessayer</button>`
           : `<a class="recent-project-open" href="/?project=${escapeHtml(project.id)}">Ouvrir →</a>`}
@@ -418,11 +422,19 @@ async function loadRecentProjects() {
 }
 
 $('#recentProjectsList').addEventListener('click', async event => {
+  const cancelButton = event.target.closest('.cancel-project');
+  if (cancelButton) {
+    cancelButton.disabled = true;
+    await cancelProject(cancelButton.dataset.projectId);
+    loadRecentProjects();
+    return;
+  }
   const button = event.target.closest('.retry-project');
   if (!button) return;
   button.disabled = true;
   try {
     await api(`/api/projects/${button.dataset.projectId}/retry`, { method: 'POST' });
+    state.stoppingProjectIds.delete(button.dataset.projectId);
     toast('Nouvelle tentative ajoutée à la file.');
     loadRecentProjects();
   } catch (error) {
@@ -807,6 +819,30 @@ $('#nextStepButton').addEventListener('click', () => {
   if (action === 'download') return $('#videoResult').click();
 });
 
+function isCancellable(project) {
+  return !project.batch_id && ['queued', 'importing', 'processing'].includes(project.status);
+}
+
+async function cancelProject(projectId) {
+  try {
+    const result = await api(`/api/projects/${projectId}/cancel`, { method: 'POST' });
+    if (result.status === 'stopping') {
+      state.stoppingProjectIds.add(projectId);
+      toast('La chanson s’arrêtera à la fin de l’étape en cours.');
+    } else {
+      toast('Chanson retirée de la file.');
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+$('#cancelProjectButton').addEventListener('click', async () => {
+  $('#cancelProjectButton').disabled = true;
+  await cancelProject(state.project.id);
+  await loadProject();
+});
+
 const stageOrder = ['import', 'analyse', 'separation', 'transcription', 'subtitles', 'ready'];
 function renderProject() {
   const project = state.project;
@@ -816,6 +852,12 @@ function renderProject() {
   $('#progressMessage').textContent = friendlyProjectMessage(project.message);
   $('#progressPercent').textContent = `${project.progress || 0}%`;
   $('#progressBar').style.width = `${project.progress || 0}%`;
+  if (!isCancellable(project)) state.stoppingProjectIds.delete(project.id);
+  const stopping = state.stoppingProjectIds.has(project.id);
+  const cancelButton = $('#cancelProjectButton');
+  cancelButton.classList.toggle('hidden', !isCancellable(project));
+  cancelButton.disabled = stopping;
+  cancelButton.textContent = stopping ? 'Arrêt à la fin de l’étape en cours…' : 'Annuler cette chanson';
   const activeIndex = stageOrder.indexOf(project.stage);
   document.querySelectorAll('.steps span').forEach((step, index) => {
     step.classList.toggle('active', index === activeIndex);

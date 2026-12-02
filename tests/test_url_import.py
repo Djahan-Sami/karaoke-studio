@@ -4,6 +4,7 @@ import sys
 from types import SimpleNamespace
 
 import app.url_import as url_import
+from app import jobs
 
 
 def test_youtube_json3_is_kept_as_timing_hints() -> None:
@@ -71,6 +72,39 @@ def test_import_downloads_one_source_then_starts_pipeline(tmp_path, monkeypatch)
     assert project["source_url"] == "https://youtu.be/video-id"
     assert project["youtube_download_strategy"] == "default"
     assert pipeline_calls == ["project-id"]
+
+
+def test_cancelled_download_stops_without_retrying(tmp_path, monkeypatch) -> None:
+    project = {"id": "project-id", "status": "importing", "files": {}}
+    attempts: list[dict] = []
+
+    class FakeYoutubeDL:
+        def __init__(self, options) -> None:
+            attempts.append(options)
+            self.options = options
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args) -> None:
+            return None
+
+        def extract_info(self, _url: str, download: bool) -> dict:
+            self.options["progress_hooks"][0]({"status": "downloading"})
+            raise AssertionError("the progress hook should have stopped the download")
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", SimpleNamespace(YoutubeDL=FakeYoutubeDL))
+    monkeypatch.setattr(jobs, "_CANCEL_REQUESTED", {"project-id"})
+    monkeypatch.setattr(url_import, "project_dir", lambda _project_id: tmp_path)
+    monkeypatch.setattr(url_import, "read_project", lambda _project_id: project)
+    monkeypatch.setattr(url_import, "write_project", lambda updated: project.update(updated))
+    monkeypatch.setattr(url_import, "process_project", lambda _project_id: attempts.append({}))
+
+    url_import.import_youtube_source("project-id", "https://youtu.be/video-id")
+
+    assert len(attempts) == 1
+    assert project["status"] == "error"
+    assert project["error"] == "Cancelled"
 
 
 def test_import_retries_a_403_with_an_alternate_youtube_client(tmp_path, monkeypatch) -> None:

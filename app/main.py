@@ -14,7 +14,13 @@ from pydantic import BaseModel, Field
 from .alignment_quality import export_quality
 from .batch import process_persisted_batch, resume_persisted_batches
 from .export_paths import migrate_legacy_exports, sync_existing_export_audio
-from .jobs import heavy_processing_lock, prepare_job, resume_persisted_projects, run_project_job
+from .jobs import (
+    cancel_job,
+    heavy_processing_lock,
+    prepare_job,
+    resume_persisted_projects,
+    run_project_job,
+)
 from .pipeline import generate_fidelity, process_project, refresh_subtitles, render_project
 from .store import (
     OUTPUTS_DIR,
@@ -516,6 +522,20 @@ def retry_project(project_id: str, background_tasks: BackgroundTasks) -> dict:
     else:
         raise HTTPException(409, "La source de ce projet n’est plus disponible. Réimportez la chanson.")
     return {"accepted": True, "project_id": project_id}
+
+
+@app.post("/api/projects/{project_id}/cancel")
+def cancel_project(project_id: str) -> dict:
+    try:
+        project = read_project(project_id)
+    except FileNotFoundError:
+        raise HTTPException(404, "Projet introuvable.") from None
+    if project.get("batch_id"):
+        raise HTTPException(409, "Les chansons d’une file ne peuvent pas être annulées une par une.")
+    status = cancel_job(project_id)
+    if not status:
+        raise HTTPException(409, "Ce projet n’est pas en cours de traitement.")
+    return {"accepted": True, "project_id": project_id, "status": status}
 
 
 @app.put("/api/projects/{project_id}/lyrics")

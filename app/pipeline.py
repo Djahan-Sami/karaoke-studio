@@ -12,6 +12,7 @@ from typing import Any
 
 from .export_paths import copy_export_audio, export_destination, output_url
 from .alignment_quality import export_quality
+from .jobs import raise_if_cancelled
 from .store import OUTPUTS_DIR, project_dir, read_project, write_project
 from .subtitles import write_subtitles
 from .timing import tighten_final_word_timings
@@ -31,6 +32,7 @@ def _run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedPro
 
 
 def _update(project: dict[str, Any], *, stage: str, progress: int, message: str) -> None:
+    raise_if_cancelled(project.get("id"))
     project["stage"] = stage
     project["progress"] = progress
     project["message"] = message

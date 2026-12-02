@@ -11,6 +11,22 @@ from .store import PROJECTS_DIR, project_dir, read_project, write_project
 _HEAVY_LOCK = threading.RLock()
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_JOBS: set[str] = set()
+_STARTED_JOBS: set[str] = set()
+_CANCEL_REQUESTED: set[str] = set()
+CANCELLED_MESSAGE = "Traitement annulé. Vous pouvez le relancer depuis vos projets récents."
+
+
+class Cancelled(Exception):
+    """Raised at the next pipeline step once the user cancelled a running song."""
+
+    def __init__(self) -> None:
+        super().__init__(CANCELLED_MESSAGE)
+
+
+def raise_if_cancelled(project_id: str | None) -> None:
+    # shortcut: checked between steps only, so Demucs/WhisperX finish their current step; kill the subprocess if users need an instant stop.
+    if project_id in _CANCEL_REQUESTED:
+        raise Cancelled()
 
 
 @contextmanager
@@ -40,6 +56,12 @@ def run_project_job(
         _ACTIVE_JOBS.add(key)
     try:
         with heavy_processing_lock():
+            with _ACTIVE_LOCK:
+                # The user may have cancelled this job while it waited for its turn.
+                project = read_project(project_id)
+                if project.get("status") == "error" and project.get("error") == Cancelled.__name__:
+                    return
+                _STARTED_JOBS.add(key)
             function(*args)
     finally:
         try:
@@ -52,6 +74,35 @@ def run_project_job(
             pass
         with _ACTIVE_LOCK:
             _ACTIVE_JOBS.discard(key)
+            _STARTED_JOBS.discard(key)
+            _CANCEL_REQUESTED.discard(project_id)
+
+
+def cancel_job(project_id: str) -> str:
+    """Cancel a standalone import or processing job.
+
+    Returns "cancelled" when it was still waiting, "stopping" when it is running
+    and will stop at its next step, or "" when there is nothing to cancel.
+    """
+    with _ACTIVE_LOCK:
+        project = read_project(project_id)
+        status = project.get("status")
+        if f"{project_id}:{project.get('pending_action')}" in _STARTED_JOBS:
+            if status not in {"queued", "importing", "processing"}:
+                return ""
+            _CANCEL_REQUESTED.add(project_id)
+            return "stopping"
+        if status != "queued":
+            return ""
+        project.pop("pending_action", None)
+        project.update({
+            "status": "error",
+            "stage": "error",
+            "error": Cancelled.__name__,
+            "message": CANCELLED_MESSAGE,
+        })
+        write_project(project)
+        return "cancelled"
 
 
 def _start_resumed_job(

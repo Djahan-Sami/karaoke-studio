@@ -175,6 +175,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--cyan); box-shado
 .steps { margin-top: 12px; display: flex; justify-content: space-between; color: #596278; font-size: 11px; }
 .steps span.active { color: var(--cyan); }
 .steps span.done { color: #b0b7c8; }
+.cancel-project-button { margin-top: 14px; }
 
 .next-step-card { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-top: 14px; padding: 19px 21px; border: 1px solid rgba(255,215,94,.28); border-radius: 17px; background: linear-gradient(120deg, rgba(255,215,94,.09), rgba(88,224,219,.045)); box-shadow: 0 18px 50px rgba(0,0,0,.18); }
 .next-step-card.success { border-color: rgba(110,231,168,.32); background: linear-gradient(120deg, rgba(110,231,168,.1), rgba(88,224,219,.045)); }

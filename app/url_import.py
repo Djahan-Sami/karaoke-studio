@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from .jobs import Cancelled, raise_if_cancelled
 from .pipeline import process_project
 from .store import project_dir, read_project, write_project
 
@@ -133,8 +134,10 @@ def _download_youtube_audio(
             with yt_dlp.YoutubeDL(options) as downloader:
                 return downloader.extract_info(url, download=True), strategy
         except Exception as exc:
-            last_error = exc
             _remove_download_sources(folder)
+            if isinstance(exc, Cancelled):
+                raise
+            last_error = exc
 
     assert last_error is not None
     raise last_error
@@ -165,6 +168,7 @@ def import_youtube_source(project_id: str, url: str) -> None:
 
         def progress_hook(data: dict[str, Any]) -> None:
             nonlocal last_progress, project
+            raise_if_cancelled(project_id)
             if data.get("status") != "downloading":
                 return
             total = data.get("total_bytes") or data.get("total_bytes_estimate") or 0
